@@ -68,11 +68,10 @@ Deno.serve(async(req)=>{
  }
  if(session.livemode!==false||!/^cs_test_/.test(session.id)||session.client_reference_id!==id||session.metadata?.order_id!==id||session.metadata?.environment!=='maxishop-test'||session.currency!=='eur'||session.mode!=='payment'||session.amount_total!==amount||(p.stripe_session_id&&p.stripe_session_id!==session.id))throw new HttpError('Session Stripe incohérente',409);
  const state=session.payment_status==='paid'&&session.status==='complete'?'paid':session.status==='expired'?'expired':'pending';
- const r=await db.from('test_payments').update({stripe_session_id:session.id,payment_status:state,checked_at:new Date().toISOString()}).eq('order_id',id).neq('payment_status','paid');
- if(r.error)throw new Error('Mise à jour impossible');
- const current=await db.from('test_payments').select('payment_status').eq('order_id',id).single();if(current.error)throw new Error('Lecture impossible');
+ const r=await db.rpc('reconcile_test_payment',{p_order:id,p_session:session.id,p_amount:amount,p_state:state});if(r.error)throw new Error('Rapprochement impossible');
+ const current={data:{payment_status:r.data}};
  if(current.data.payment_status==='paid')return reply({state:'paid'});
- if(action==='create'&&session.status==='open'&&state==='pending'&&order.status!=='annulee'&&typeof session.url==='string'&&new URL(session.url).origin==='https://checkout.stripe.com')return reply({state:'pending',url:session.url});
+ if(action==='create'&&session.status==='open'&&current.data.payment_status==='pending'&&order.status!=='annulee'&&typeof session.url==='string'&&new URL(session.url).origin==='https://checkout.stripe.com')return reply({state:'pending',url:session.url});
  return reply({state:current.data.payment_status});
  }catch(e){if(e instanceof HttpError)return reply({error:e.message},e.status);return reply({error:'Service de paiement test indisponible'},500)}
 });
