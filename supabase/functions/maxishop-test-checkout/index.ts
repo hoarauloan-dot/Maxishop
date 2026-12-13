@@ -62,7 +62,9 @@ Deno.serve(async(req)=>{
  // Ne jamais recréer une opération dont l’issue est incertaine après expiration de la fenêtre d’idempotence.
  if(Date.now()-Date.parse(p.created_at)>20*3600000)throw new HttpError('Test trop ancien : crée une nouvelle commande fictive',409);
  const form=new URLSearchParams({mode:'payment','allowed_payment_method_types[0]':'card','line_items[0][price_data][currency]':'eur','line_items[0][price_data][unit_amount]':String(amount),'line_items[0][price_data][product_data][name]':'MAXI SHOP — simulation de paiement','line_items[0][quantity]':'1','adaptive_pricing[enabled]':'false','automatic_tax[enabled]':'false',client_reference_id:id,'metadata[order_id]':id,'metadata[environment]':'maxishop-test',success_url:origin+'/orders.html?test_order='+id,cancel_url:origin+'/orders.html?test_order='+id,locale:'fr'});
- session=await stripe('/checkout/sessions',key,form,'maxishop-test-'+id);
+ // Sandbox migration: no Checkout sessions existed when the v1 request format was retired.
+ // Keep this v2 key stable for all subsequent retries; never rotate after ambiguous outcomes.
+ session=await stripe('/checkout/sessions',key,form,'maxishop-test-v2-'+id);
  }
  if(session.livemode!==false||!/^cs_test_/.test(session.id)||session.client_reference_id!==id||session.metadata?.order_id!==id||session.metadata?.environment!=='maxishop-test'||session.currency!=='eur'||session.mode!=='payment'||session.amount_total!==amount||(p.stripe_session_id&&p.stripe_session_id!==session.id))throw new HttpError('Session Stripe incohérente',409);
  const state=session.payment_status==='paid'&&session.status==='complete'?'paid':session.status==='expired'?'expired':'pending';
