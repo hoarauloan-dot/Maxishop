@@ -10,7 +10,16 @@ async function stripe(path:string,key:string,form?:URLSearchParams,idempotency?:
  if(form)headers['Content-Type']='application/x-www-form-urlencoded';
  if(idempotency)headers['Idempotency-Key']=idempotency;
  const r=await fetch('https://api.stripe.com/v1'+path,{method:form?'POST':'GET',headers,body:form,signal:AbortSignal.timeout(20000)});
- const body=await r.json();if(!r.ok)throw new HttpError('Stripe a refusé la requête de test. Vérifie la configuration du compte.',502);
+ const body=await r.json();if(!r.ok){
+ const err=body?.error??{};
+ const safe=(v:unknown)=>typeof v==='string'&&/^[a-zA-Z0-9_\[\].-]{1,120}$/.test(v)&&!/(sk_|rk_|pk_|whsec_|cs_|pi_)/i.test(v)?v:'';
+ const diagnostic=[String(r.status),safe(err.type),safe(err.code),safe(err.param)].filter(Boolean).join(' / ');
+ const requestId=r.headers.get('request-id')||'';
+ const ref=/^req_[A-Za-z0-9]{1,120}$/.test(requestId)?' — '+requestId:'';
+ const stage=path==='/account'?'Compte':form?'Création Checkout':'Lecture Checkout';
+ console.warn('Stripe test',stage,diagnostic,ref);
+ throw new HttpError('Stripe test — '+stage+' : '+diagnostic+ref,502);
+ }
  return body;
 }
 Deno.serve(async(req)=>{
