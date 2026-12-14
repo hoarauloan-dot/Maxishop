@@ -31,3 +31,11 @@ export async function fetchAll(table,columns='*',published=false){
  }
 }
 export function matchesProduct(p,q){return normalize([p.name,p.id,p.category,p.subcategory,p.description,p.sizes].join(' ')).includes(normalize(q))}
+
+// Masquer les données privées si une autre page ferme la session ou si une page est restaurée depuis le cache de navigation.
+if(document.querySelector('link[rel="manifest"][href="/gestion.webmanifest"]')){
+ const conceal=()=>{const main=document.querySelector('main');if(main)main.style.visibility='hidden';};
+ db.auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT'){conceal();location.replace('admin.html')}});
+ addEventListener('pagehide',event=>{if(event.persisted)conceal()});
+ addEventListener('pageshow',event=>{if(event.persisted){conceal();location.reload()}});
+}
