@@ -10,3 +10,11 @@ Version de préparation 0.1.0. Site statique et administration Supabase. Les pro
 - Coûts : inconnus distincts des zéros ; résultat simulé avant charges générales. Aucun achat fournisseur automatisé.
 - Avant lancement : vérifier provenance et conformité, identité professionnelle, CGV, TVA, frais import/livraison, politique de retour, médiateur, protection des données, parcours de commande réel, gestion de stock, remboursements et e-mail. Activer Stripe live seulement après validation explicite.
 - Tests navigateur : catalogue, panier, remplissage démo, enregistrement admin, paiement carte fictive, retour et statut, confirmation fictive, coûts et suivi, contrôle non-admin.
+
+## Mise à jour du 14 décembre 2026
+- Deux installations iPhone indépendantes (boutique et gestion).
+- Préouverture : checklist privée, boîte d'aperçus de confirmation, demandes de remboursement fictives intégrales ou partielles. Aucun e-mail transmis et aucun appel Stripe de remboursement depuis le site.
+- Les aperçus sont créés par la base après confirmation du paiement de démonstration ; une seule ligne par commande.
+- Devis serveur : prix du catalogue, tailles et stocks contrôlés ; frais de livraison et d'import à fournir par un futur serveur de confiance. Aucune route publique et aucune réservation de stock.
+- Verrou DB : insertion de commandes réelles interdite, même pour le service serveur ; levée uniquement par une migration explicite après validation des prérequis. Le mode test reste indépendant.
+- À tester : affichage Préouverture, aperçu e-mail, demande de remboursement fictive puis annulation, vérifier que les paiements Stripe ne changent pas. Avant production, finaliser le parcours client réel, réservation et gestion de stock, règles de frais et livraison, envoi transactionnel et remboursement Stripe.
