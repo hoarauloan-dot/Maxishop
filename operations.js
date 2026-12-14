@@ -1,4 +1,4 @@
-import {db,$,make,money,normalize} from './api.js';
+import {db,$,make,money,normalize,fetchAll} from './api.js';
 const status=$('#opsStatus'),area=$('#opsArea'),fields={purchase_cents:'Achat des articles (€)',shipping_cents:'Transport fournisseur (€)',import_cents:'Taxes et frais import (€)',fees_cents:'Frais de paiement (€)',other_cents:'Autres frais (€)'};
 const stages={a_preparer:'À préparer',a_commander:'À commander',commande:'Commandé (test)',expedie:'Expédié (test)',livre:'Livré (test)',incident:'Incident',annule:'Annulé'};
 let orders=[],ops={},payments={},refunds={},page=1;
@@ -21,5 +21,28 @@ function render(){const q=normalize($('#opsSearch').value),f=$('#opsFilter').val
  const msg=make('p','muted');msg.setAttribute('role','status');const save=make('button','primary','Enregistrer la simulation');save.type='submit';form.append(estimate,save,msg);form.onsubmit=async e=>{e.preventDefault();save.disabled=true;const row={order_id:o.id,supplier_status:sel.value,updated_at:new Date().toISOString()};for(const [k,v] of Object.entries(inputs))row[k]=k in fields?(v.value===''?null:Math.round(Number(v.value)*100)):k==='expected_delivery'?(v.value||null):v.value.trim();try{const {data,error}=await db.from('test_order_operations').upsert(row,{onConflict:'order_id'}).select('*').single();if(error)throw error;ops[o.id]=data;render();status.textContent='Simulation enregistrée.'}catch(e){msg.textContent=e.message;save.disabled=false}};d.append(form);card.append(d);list.append(card)}
  const pager=$('#opsPager');pager.replaceChildren();if(pages>1){const prev=control('Précédent','outline',()=>{page--;render()}),next=control('Suivant','outline',()=>{page++;render()});prev.disabled=page===1;next.disabled=page===pages;pager.append(prev,make('span','muted',page+' / '+pages),next)}}
 async function load(){const b=$('#opsReload');b.disabled=true;try{const [o,x,p,r]=await Promise.all([all('test_orders','id'),all('test_order_operations','order_id'),all('test_payments','order_id','order_id,payment_status'),all('test_refund_requests','order_id')]);orders=o.sort((a,b)=>b.created_at.localeCompare(a.created_at));ops=Object.fromEntries(x.map(v=>[v.order_id,v]));payments=Object.fromEntries(p.map(v=>[v.order_id,v]));refunds=Object.fromEntries(r.map(v=>[v.order_id,v]));render();status.textContent='Gestion — simulation uniquement'}catch(e){status.textContent='Chargement impossible : '+e.message}finally{b.disabled=false}}
-$('#opsReload').onclick=load;$('#opsSearch').oninput=()=>{page=1;render()};$('#opsFilter').onchange=()=>{page=1;render()};
-try{const {data:{user},error}=await db.auth.getUser();if(error||!user)throw Error('Connecte-toi depuis la gestion.');const {data:admin}=await db.from('admins').select('user_id').eq('user_id',user.id).maybeSingle();if(!admin)throw Error('Accès administrateur uniquement.');area.hidden=false;await load()}catch(e){status.textContent=e.message}
+
+let marginCatalogue=[];
+const marginForm=$('#marginForm'),marginResult=$('#marginResult'),marginProduct=$('#marginProduct');
+function marginInput(id){const el=$(id);if(el.value.trim()===''||!el.checkValidity())return null;const n=Number(el.value);return Number.isFinite(n)&&n>=0?n:null;}
+async function loadMargins(){
+ marginCatalogue=[];marginProduct.replaceChildren();marginResult.replaceChildren(make('p','muted','Chargement des prix et coûts privés…'));
+ const allOption=make('option','','Tous les produits publiés (un exemplaire de chaque)');allOption.value='';marginProduct.append(allOption);
+ try{const [p,c]=await Promise.all([fetchAll('products','id,name,price,published',true),fetchAll('product_costs','product_id,cost')]);const costs=new Map(c.map(x=>[x.product_id,x.cost]));marginCatalogue=p.map(x=>({...x,cost:costs.get(x.id)??null}));for(const row of marginCatalogue){const o=make('option','',row.name);o.value=row.id;marginProduct.append(o)}calculateMargin()}catch{marginResult.replaceChildren(make('p','muted','Données privées indisponibles. Réessaie après actualisation.'))}
+}
+function calculateMargin(){
+ const rows=marginCatalogue.filter(x=>!marginProduct.value||x.id===marginProduct.value),q=marginInput('#marginQty');
+ marginResult.replaceChildren();
+ if(!rows.length||!Number.isSafeInteger(q)||q<1||rows.some(x=>x.cost==null||x.price==null||!Number.isFinite(Number(x.cost))||!Number.isFinite(Number(x.price)))){marginResult.append(make('p','muted','Prix, quantités ou coûts incomplets : résultat non calculable.'));return;}
+ const toCents=x=>Math.round(Number(x)*100), revenue=rows.reduce((s,x)=>s+toCents(x.price)*q,0),purchases=rows.reduce((s,x)=>s+toCents(x.cost)*q,0),count=rows.length*q;
+ marginResult.append(stat('Articles simulés',String(count)),stat('Chiffre d’affaires',eur(revenue)),stat('Achats avec transport',eur(purchases)),stat('Marge brute',eur(revenue-purchases)));
+ const rate=marginInput('#marginRate'),fixed=marginInput('#marginFixed'),social=marginInput('#marginSocial'),tax=marginInput('#marginTax'),imp=marginInput('#marginImport'),other=marginInput('#marginOther');
+ if(rate==null||fixed==null||tax==null||social==null||imp==null||other==null){marginResult.append(make('p','muted','Complète les taux et frais manquants. Le résultat après charges reste inconnu.'));return;}
+ const fees=rows.reduce((s,x)=>s+(Math.round(toCents(x.price)*rate/100)+toCents(fixed))*q,0),contrib=Math.round(revenue*social/100),incomeTax=Math.round(revenue*tax/100),imports=count*toCents(imp),others=count*toCents(other),net=revenue-purchases-fees-contrib-incomeTax-imports-others;
+ marginResult.append(stat('Frais de paiement',eur(fees)),stat('Cotisations et formation',eur(contrib)),stat('Versement libératoire estimé',eur(incomeTax)),stat('Import supporté par le vendeur',eur(imports)),stat('Autres frais',eur(others)),stat('Reste estimé avant autres charges',eur(net)));
+ if(net<0)marginResult.append(make('p','preview-note','Attention : scénario déficitaire.'));
+}
+marginForm.onsubmit=e=>{e.preventDefault();calculateMargin()};marginProduct.onchange=calculateMargin;
+
+$('#opsReload').onclick=async()=>{await load();await loadMargins()};$('#opsSearch').oninput=()=>{page=1;render()};$('#opsFilter').onchange=()=>{page=1;render()};
+try{const {data:{user},error}=await db.auth.getUser();if(error||!user)throw Error('Connecte-toi depuis la gestion.');const {data:admin}=await db.from('admins').select('user_id').eq('user_id',user.id).maybeSingle();if(!admin)throw Error('Accès administrateur uniquement.');area.hidden=false;await load();await loadMargins()}catch(e){status.textContent=e.message}
