@@ -27,3 +27,5 @@ Version de préparation 0.1.0. Site statique et administration Supabase. Les pro
 
 ## Approvisionnement — choix validé par Loan
 Lancement sur commande, évolution vers un modèle hybride. `procurement_config` conserve le mode par défaut et `product_procurement_overrides` prépare les exceptions par produit. Configuration privée sans effet sur la boutique actuelle, sans disponibilité fournisseur présumée ni réservation physique. Le circuit de livraison reste à confirmer. Aucune commande réelle avant validation des fournisseurs, de la provenance, des délais et des obligations commerciales ; le verrou de production reste actif.
+
+Décision livraison : directement du fournisseur au client au lancement. Le futur modèle hybride pourra prévoir un circuit distinct pour les articles physiquement stockés. Aucun transfert de coordonnées client au fournisseur ni achat automatique n'est activé. Les frais, taxes, délais, conditions de retour et règles de protection des données restent à confirmer.
