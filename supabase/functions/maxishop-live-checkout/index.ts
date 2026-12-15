@@ -43,7 +43,9 @@ Deno.serve(async (request: Request) => {
     }
     const account = await fetch('https://api.stripe.com/v1/account', { headers: { authorization: `Bearer ${stripe}` } });
     if (!account.ok || (await account.json()).id !== 'acct_1UmI7M90Q48mVFgJ') throw Error('Stripe account mismatch');
-    const params = new URLSearchParams({ mode: 'payment', client_reference_id: order, success_url: origin + '/suivi.html', cancel_url: origin + '/', 'metadata[order_id]': order, 'metadata[environment]': 'maxishop-live', 'integration_identifier': 'maxishop' + crypto.randomUUID().replace(/-/g, '').slice(0, 8), customer_email: String(input.customer.email) });
+    // Checkout Session metadata is not copied to the PaymentIntent. Refund events
+    // resolve their order from the PaymentIntent, so set both explicitly.
+    const params = new URLSearchParams({ mode: 'payment', client_reference_id: order, success_url: origin + '/suivi.html', cancel_url: origin + '/', 'metadata[order_id]': order, 'metadata[environment]': 'maxishop-live', 'payment_intent_data[metadata][order_id]': order, 'payment_intent_data[metadata][environment]': 'maxishop-live', 'integration_identifier': 'maxishop' + crypto.randomUUID().replace(/-/g, '').slice(0, 8), customer_email: String(input.customer.email) });
     const lines = quote.items as Array<{ name: string; size: string; qty: number; unit_cents: number }>;
     lines.forEach((item, index) => {
       params.set(`line_items[${index}][price_data][currency]`, 'eur');
