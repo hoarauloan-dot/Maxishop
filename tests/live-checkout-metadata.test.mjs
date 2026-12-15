@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+const origin = 'https://maxishop974-preview.hoarauloan.workers.dev';
+let handler;
+globalThis.Deno = {
+  env: { get: key => ({ SUPABASE_URL: 'https://example.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'mock-service', MAXISHOP_STRIPE_LIVE_KEY: 'sk_live_mock' })[key] },
+  serve: callback => { handler = callback; }
+};
+await import('../supabase/functions/maxishop-live-checkout/index.ts');
+
+test('Checkout passes the same order reference to its PaymentIntent for refunds', async () => {
+  let checkoutParams;
+  const quote = { total_cents: 6000, shipping_cents: 0, import_cost_cents: 0, items: [{ id: 'item', name: 'Article', size: 'M', qty: 1, unit_cents: 6000 }] };
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  globalThis.fetch = async (input, options = {}) => {
+    const url = String(input);
+    if (url.includes('/live_checkout_config?')) return json([{ sales_enabled: true, shipping_cents: 0, import_cents: 0, legal_version: 'mock' }]);
+    if (url.endsWith('/rpc/begin_live_checkout')) return json(quote);
+    if (url.endsWith('/rpc/attach_live_session')) return json(null);
+    if (url.endsWith('/v1/account')) return json({ id: 'acct_1UmI7M90Q48mVFgJ' });
+    if (url.endsWith('/v1/checkout/sessions')) {
+      checkoutParams = new URLSearchParams(options.body);
+      return json({ id: 'cs_live_mock', livemode: true, amount_total: 6000, url: 'https://checkout.stripe.com/mock', expires_at: Math.floor(Date.now() / 1000) + 1800 });
+    }
+    throw new Error('Unexpected mocked request: ' + url);
+  };
+  const response = await handler(new Request('https://example.supabase.co/functions/v1/maxishop-live-checkout', {
+    method: 'POST', headers: { origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ accepted: true, expected_total_cents: 6000, customer: { email: 'client@example.org' }, items: [{ id: 'item', qty: 1 }] })
+  }));
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.url, 'https://checkout.stripe.com/mock');
+  assert.equal(checkoutParams.get('client_reference_id'), body.order);
+  assert.equal(checkoutParams.get('metadata[order_id]'), body.order);
+  assert.equal(checkoutParams.get('payment_intent_data[metadata][order_id]'), body.order);
+  assert.equal(checkoutParams.get('payment_intent_data[metadata][environment]'), 'maxishop-live');
+});
