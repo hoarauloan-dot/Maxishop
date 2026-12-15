@@ -24,9 +24,10 @@ async function validSignature(raw: string, header: string, secret: string) {
 Deno.serve(async (request: Request) => {
   if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
   const secret = Deno.env.get('MAXISHOP_STRIPE_WEBHOOK_SECRET');
+  const stripeKey = Deno.env.get('MAXISHOP_STRIPE_LIVE_KEY');
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   const base = Deno.env.get('SUPABASE_URL');
-  if (!secret || !serviceKey || !base) return json({ error: 'not_configured' }, 503);
+  if (!secret?.startsWith('whsec_') || !stripeKey || !/^(rk_live_|sk_live_)/.test(stripeKey) || !serviceKey || !base) return json({ error: 'not_configured' }, 503);
   const raw = await request.text();
   if (raw.length > 200000) return json({ error: 'too_large' }, 413);
   if (!await validSignature(raw, request.headers.get('stripe-signature') ?? '', secret)) return json({ error: 'invalid_signature' }, 400);
@@ -35,12 +36,19 @@ Deno.serve(async (request: Request) => {
   const types = new Set(['checkout.session.completed', 'checkout.session.expired', 'checkout.session.async_payment_succeeded', 'checkout.session.async_payment_failed']);
   if (!types.has(String(event.type))) return json({ received: true });
   const session = (event.data as { object?: Record<string, unknown> } | undefined)?.object;
-  if (!session || session.object !== 'checkout.session' || event.livemode !== true || typeof session.id !== 'string' || !session.id.startsWith('cs_live_')) return json({ error: 'invalid_session' }, 400);
-  const orderId = (session.metadata as { order_id?: string } | undefined)?.order_id;
-  if (!orderId || !/^[0-9a-f-]{36}$/i.test(orderId) || !Number.isSafeInteger(session.amount_total) || session.amount_total < 1 || session.currency !== 'eur') return json({ error: 'invalid_order' }, 400);
+  if (!session || session.object !== 'checkout.session' || event.livemode !== true || event.account && event.account !== 'acct_1UmI7M90Q48mVFgJ' || typeof event.id !== 'string' || !/^evt_[A-Za-z0-9_]+$/.test(event.id) || typeof session.id !== 'string' || !/^cs_live_[A-Za-z0-9_]+$/.test(session.id)) return json({ error: 'invalid_session' }, 400);
+  const stripeHeaders = { authorization: `Bearer ${stripeKey}` };
+  const [accountResponse, sessionResponse] = await Promise.all([
+    fetch('https://api.stripe.com/v1/account', { headers: stripeHeaders, signal: AbortSignal.timeout(15000) }),
+    fetch('https://api.stripe.com/v1/checkout/sessions/' + encodeURIComponent(session.id), { headers: stripeHeaders, signal: AbortSignal.timeout(15000) })
+  ]);
+  if (!accountResponse.ok || !sessionResponse.ok) return json({ error: 'stripe_unavailable' }, 503);
+  const account = await accountResponse.json(), verified = await sessionResponse.json();
+  const orderId = verified.metadata?.order_id;
+  if (account.id !== 'acct_1UmI7M90Q48mVFgJ' || verified.id !== session.id || verified.livemode !== true || verified.metadata?.environment !== 'maxishop-live' || verified.client_reference_id !== orderId || verified.mode !== 'payment' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId ?? '') || !Number.isSafeInteger(verified.amount_total) || verified.amount_total < 1 || verified.currency !== 'eur') return json({ error: 'invalid_order' }, 400);
   const response = await fetch(new URL('/rest/v1/rpc/reconcile_live_checkout', base), {
     method: 'POST', headers: { apikey: serviceKey, authorization: `Bearer ${serviceKey}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ p_event: event.id, p_type: event.type, p_order: orderId, p_session: session.id, p_amount: session.amount_total, p_currency: session.currency, p_paid: session.payment_status === 'paid' })
+    body: JSON.stringify({ p_event: event.id, p_type: event.type, p_order: orderId, p_session: verified.id, p_amount: verified.amount_total, p_currency: verified.currency, p_paid: verified.payment_status === 'paid' && verified.status === 'complete' })
   });
   if (!response.ok) return json({ error: 'reconciliation_failed' }, 500);
   return json({ received: true });

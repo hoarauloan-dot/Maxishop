@@ -1,0 +1,25 @@
+# MAXI SHOP 974 — ouverture réelle (verrouillée)
+
+État au 15 décembre 2026 : `live_checkout_config.sales_enabled=false`, avec une contrainte SQL qui interdit `true`. Aucun achat réel ne doit être tenté. Le code ci-dessous est préparé pour une activation ultérieure après validations.
+
+## Parcours prévu
+
+1. Le client accepte les CGV et voit un devis recalculé par `build_customer_order_quote` à partir des prix publiés, du transport et des frais d'import configurés côté serveur.
+2. `begin_live_checkout` crée la commande, la réservation du stock et un code privé de suivi dans une seule transaction. Une serrure de transaction protège les commandes concurrentes. Le total est recontrôlé avant toute demande à Stripe.
+3. La fonction `maxishop-live-checkout` vérifie le compte Stripe, crée une session Checkout en mode réel avec une clé d'idempotence, puis lie la session et son échéance à la commande. Le bouton public reste inactif tant que la configuration est verrouillée.
+4. Le webhook `maxishop-live-webhook` vérifie la signature sur le corps brut, le compte et la session relue chez Stripe, puis rapproche le paiement, la réservation et la file de notification. Une anomalie de stock lors d'un paiement tardif nécessite un traitement manuel ; elle n'est jamais présentée comme une commande à expédier.
+5. Le suivi client utilise une référence et un code aléatoire de 256 bits, enregistré uniquement sous forme hachée côté base. Le navigateur conserve localement le code après la redirection.
+
+## Prérequis avant tout essai de vente
+
+- Informations professionnelles et régime fiscal vérifiés : SIRET, identité et adresse, mention et calcul de TVA applicables, CGV définitives. Les modèles de facture et d'avoir doivent ensuite être validés avec leurs mentions complètes. Le registre de numérotation seul ne constitue pas un document conforme.
+- Transport, frais d'import facturés, disponibilité réelle des tailles, provenance et délais confirmés. Compléter `live_checkout_config.import_cents` et `legal_version` uniquement avec des valeurs approuvées.
+- Clé Stripe réelle restreinte dans les secrets Supabase sous `MAXISHOP_STRIPE_LIVE_KEY` ; secret de signature sous `MAXISHOP_STRIPE_WEBHOOK_SECRET`. Ne jamais les mettre dans GitHub, le navigateur ou un journal. Le compte attendu est `acct_1UmI7M90Q48mVFgJ`.
+- Enregistrer l'endpoint HTTPS `https://ybfuprezzfdgobqxqxnu.supabase.co/functions/v1/maxishop-live-webhook` dans Stripe avec les événements `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`. Définir le secret côté serveur avant d'activer l'endpoint, pour éviter des livraisons en échec.
+- Connecter un expéditeur transactionnel vérifié et tester le traitement idempotent des tâches `live_notification_jobs`. Une tâche en file n'est pas un message envoyé.
+- Vérifier le retour client et la conservation du code de suivi sur iPhone, le paiement asynchrone, l'expiration, l'échec, la reprise après panne, les quantités simultanées, le remboursement et les avoirs en environnement isolé. Aucun paiement réel durant la préparation.
+- Une revue finale et une migration spécifique seront nécessaires pour retirer la contrainte `sales_enabled=false`. Ne jamais lever ce verrou par une modification isolée.
+
+## Vérifications faites sans vente réelle
+
+Migration de réservation appliquée ; appel SQL refusé sous verrou sans insertion de commande ni de réservation. Fonction Checkout déployée et testée par requête de contrôle : HTTP 503 `checkout_unavailable` tant que la clé serveur manque. Le webhook n'a pas reçu de notification réelle, aucun document fiscal ni e-mail n'a été émis.

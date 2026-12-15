@@ -46,7 +46,34 @@ function showCheckoutSummary(){
  for(const x of cart){const p=find(x.id),line=make('section','cart-line'),info=make('div','cart-info');info.append(make('strong','',p.name),make('span','muted',(x.size?'Taille / pointure : '+x.size+' · ':'')+'Quantité : '+x.qty));line.append(photo(p),info,make('strong','cart-amount',money(cents(p)*x.qty/100)));d.append(line)}
  const sum=make('div','cart-summary');sum.append(make('div','line','Sous-total indicatif : '+money(total())),make('p','muted','Livraison gratuite prévue ; frais éventuels et délai à confirmer avant ouverture.'),make('p','muted','Total définitif non disponible.'));
  const l=make('label'),link=make('a','','Consulter le projet de CGV');link.href='conditions.html#cgv';link.target='_blank';link.rel='noopener noreferrer';l.append(link);sum.append(l);
- const pay=button('Commander et payer','primary',()=>{});pay.disabled=true;sum.append(pay,make('p','muted','Paiement indisponible : la boutique est en préparation.'),button('Modifier mes coordonnées','outline',showCheckout),button('Retour au panier','outline',showCart));d.append(sum);open()
+ const consent=make('label'),check=make('input');check.type='checkbox';consent.append(check,make('span','',' J’accepte les conditions de vente définitives.'));sum.append(consent);
+ const pay=button('Commander et payer','primary',()=>{});pay.disabled=true;
+ const state=make('p','muted','Paiement indisponible : la boutique est en préparation.');state.setAttribute('role','status');
+ sum.append(pay,state,button('Modifier mes coordonnées','outline',showCheckout),button('Retour au panier','outline',showCart));d.append(sum);open();
+ let quote=null;const endpoint='https://ybfuprezzfdgobqxqxnu.supabase.co/functions/v1/maxishop-live-checkout';
+ const items=cart.map(x=>({id:x.id,size:x.size,qty:x.qty}));
+ (async()=>{try{
+  const gate=await fetch(endpoint,{cache:'no-store'});if(!gate.ok||(await gate.json()).open!==true)return;
+  const response=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({operation:'quote',items})});
+  if(!response.ok)throw Error('Le devis est momentanément indisponible.');quote=await response.json();
+  const subtotal=Number(quote.subtotal_cents),shipping=Number(quote.shipping_cents),importCost=Number(quote.import_cost_cents),total=Number(quote.total_cents);
+  if(![subtotal,shipping,importCost,total].every(Number.isSafeInteger)||subtotal+shipping+importCost!==total)throw Error('Devis invalide.');
+  if(quote.items.length!==items.length)throw Error('Panier à vérifier.');
+  [...d.querySelectorAll('.cart-line')].forEach((line,i)=>{const entry=quote.items[i];line.querySelector('.cart-amount').textContent=money(Number(entry.unit_cents)*Number(entry.qty)/100)});
+  sum.querySelector('.line').textContent='Articles : '+money(subtotal/100)+' · Livraison : '+money(shipping/100)+' · Frais d’import : '+money(importCost/100);
+  sum.querySelectorAll('p.muted')[0].textContent='Total définitif avant paiement : '+money(total/100);
+  sum.querySelectorAll('p.muted')[1].textContent='Les prix et disponibilités seront revérifiés avant le paiement.';
+  state.textContent='Vérifie le montant et accepte les CGV avant de continuer.';
+  link.textContent='Consulter les conditions de vente';
+  check.onchange=()=>{pay.disabled=!check.checked};
+  pay.onclick=async()=>{if(!check.checked||!quote)return;pay.disabled=true;state.textContent='Préparation du paiement…';try{
+   const response=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({customer:checkoutDraft,items,accepted:true,expected_total_cents:total})});
+   const result=await response.json();if(!response.ok){if(response.status===409)throw Error('Le prix ou le stock a changé. Vérifie ton panier et le nouveau devis.');throw Error('Paiement momentanément indisponible.')}
+   if(!/^https:\/\/checkout\.stripe\.com\//.test(result.url)||!result.order||!result.token)throw Error('Redirection indisponible.');
+   sessionStorage.setItem('maxishop-last-order',JSON.stringify({order:result.order,token:result.token}));
+   location.assign(result.url);
+  }catch(error){state.textContent=error.message;pay.disabled=!check.checked}};
+ }catch(error){state.textContent=error.message||'Paiement indisponible.'}})()
 }
 modal.addEventListener('close',()=>{checkoutDraft={};d.replaceChildren()});
 const PAGE_SIZE=16;

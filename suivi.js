@@ -17,3 +17,11 @@ form.onsubmit = async event => {
   } catch (error) { status.textContent = error.message || 'Suivi indisponible.'; }
   finally { button.disabled = false; }
 };
+try {
+  const saved = JSON.parse(sessionStorage.getItem('maxishop-last-order') || 'null');
+  if (saved && /^[0-9a-f-]{36}$/i.test(saved.order) && /^[0-9a-f]{64}$/.test(saved.token)) {
+    form.elements.order.value = saved.order;
+    form.elements.token.value = saved.token;
+    form.requestSubmit();
+  }
+} catch { /* Optional local reminder only. */ }
