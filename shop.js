@@ -46,7 +46,7 @@ function showCheckoutSummary(){
  for(const x of cart){const p=find(x.id),line=make('section','cart-line'),info=make('div','cart-info');info.append(make('strong','',p.name),make('span','muted',(x.size?'Taille / pointure : '+x.size+' · ':'')+'Quantité : '+x.qty));line.append(photo(p),info,make('strong','cart-amount',money(cents(p)*x.qty/100)));d.append(line)}
  const sum=make('div','cart-summary');sum.append(make('div','line','Sous-total indicatif : '+money(total())),make('p','muted','Livraison gratuite prévue ; frais éventuels et délai à confirmer avant ouverture.'),make('p','muted','Total définitif non disponible.'));
  const l=make('label'),link=make('a','','Consulter le projet de CGV');link.href='conditions.html#cgv';link.target='_blank';link.rel='noopener noreferrer';l.append(link);sum.append(l);
- const consent=make('label'),check=make('input');check.type='checkbox';consent.append(check,make('span','',' J’accepte les conditions de vente définitives.'));sum.append(consent);
+ const consent=make('label'),check=make('input');check.type='checkbox';consent.hidden=true;consent.append(check,make('span','',' J’accepte les conditions de vente.'));sum.append(consent);
  const pay=button('Commander et payer','primary',()=>{});pay.disabled=true;
  const state=make('p','muted','Paiement indisponible : la boutique est en préparation.');state.setAttribute('role','status');
  sum.append(pay,state,button('Modifier mes coordonnées','outline',showCheckout),button('Retour au panier','outline',showCart));d.append(sum);open();
@@ -65,6 +65,7 @@ function showCheckoutSummary(){
   sum.querySelectorAll('p.muted')[1].textContent='Les prix et disponibilités seront revérifiés avant le paiement.';
   state.textContent='Vérifie le montant et accepte les CGV avant de continuer.';
   link.textContent='Consulter les conditions de vente';
+  consent.hidden=false;
   check.onchange=()=>{pay.disabled=!check.checked};
   pay.onclick=async()=>{if(!check.checked||!quote)return;pay.disabled=true;state.textContent='Préparation du paiement…';try{
    const response=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({customer:checkoutDraft,items,accepted:true,expected_total_cents:total})});
