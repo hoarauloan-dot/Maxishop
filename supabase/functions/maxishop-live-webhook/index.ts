@@ -47,6 +47,14 @@ Deno.serve(async (request: Request) => {
     if (!intentResponse.ok) return json({ error: 'stripe_unavailable' }, 503);
     const intent = await intentResponse.json(), orderId = intent.metadata?.order_id;
     if (intent.id !== refund.payment_intent || !intent.livemode || intent.metadata?.environment !== 'maxishop-live' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId??'')) return json({ error: 'refund_order_mismatch' }, 400);
+    const orderResponse = await fetch(new URL('/rest/v1/customer_orders?select=stripe_session_id&id=eq.' + encodeURIComponent(orderId), base), { headers: { apikey: serviceKey, authorization: `Bearer ${serviceKey}` }, signal: AbortSignal.timeout(15000) });
+    if (!orderResponse.ok) return json({ error: 'order_unavailable' }, 503);
+    const [order] = await orderResponse.json();
+    if (typeof order?.stripe_session_id !== 'string' || !/^cs_live_[A-Za-z0-9_]+$/.test(order.stripe_session_id)) return json({ error: 'refund_order_mismatch' }, 400);
+    const sessionResponse = await fetch('https://api.stripe.com/v1/checkout/sessions/' + encodeURIComponent(order.stripe_session_id), { headers: stripeHeaders, signal: AbortSignal.timeout(15000) });
+    if (!sessionResponse.ok) return json({ error: 'stripe_unavailable' }, 503);
+    const session = await sessionResponse.json();
+    if (session.id !== order.stripe_session_id || session.payment_intent !== intent.id || session.client_reference_id !== orderId || session.metadata?.order_id !== orderId || session.metadata?.environment !== 'maxishop-live' || session.livemode !== true || session.payment_status !== 'paid' || session.currency !== 'eur') return json({ error: 'refund_session_mismatch' }, 400);
     const response = await fetch(new URL('/rest/v1/rpc/record_verified_live_refund', base), { method:'POST', headers:{ apikey:serviceKey, authorization:`Bearer ${serviceKey}`, 'content-type':'application/json' }, body:JSON.stringify({p_order:orderId,p_refund:refund.id,p_amount:refund.amount,p_state:refund.status}) });
     return response.ok ? json({received:true}) : json({error:'refund_reconciliation_failed'},500);
   }
