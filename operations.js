@@ -15,6 +15,18 @@ const status=$('#opsStatus'),area=$('#opsArea'),fields={purchase_cents:'Achat de
 const stages={a_preparer:'À préparer',a_commander:'À commander',commande:'Commandé',expedie:'Expédié',livre:'Livré',incident:'Incident',annule:'Annulé'};
 let rows=[],ops={},page=1;
 const cost=o=>Object.keys(fields).every(k=>o?.[k]!=null)?Object.keys(fields).reduce((s,k)=>s+Number(o[k]),0):null;
+// Export de gestion, pas un livre comptable ni un relevé d'encaissement.
+function exportOperations(){
+ const cell=v=>{let s=String(v??'');if(/^[\s]*[=+@-]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+ const amount=n=>n==null?'':(Number(n)/100).toFixed(2).replace('.',',');
+ const headers=['Reference','Creation commande','Paiement','Total commande EUR','Etat fournisseur',...Object.values(fields),'Total couts EUR','Marge brute EUR'];
+ const lines=rows.filter(o=>paidStates.has(o.payment_status)).map(o=>{const x=ops[o.id]||{},c=cost(x);return [o.id,date(o.created_at),payLabels[o.payment_status],amount(o.total_cents),stages[x.supplier_status||'a_preparer'],...Object.keys(fields).map(k=>amount(x[k])),amount(c),o.payment_status==='paid'&&c!==null?amount(Number(o.total_cents)-c):'']});
+ const blob=new Blob(['\uFEFF'+[headers,...lines].map(r=>r.map(cell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'});
+ const url=URL.createObjectURL(blob),a=make('a');a.href=url;a.download='maxishop-gestion-'+new Date().toISOString().slice(0,10)+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+const exportButton=control('Exporter la gestion (CSV)','outline',exportOperations);
+exportButton.disabled=true;
+$('#opsReload').parentElement.append(exportButton);
 function render(){
  const paid=rows.filter(o=>o.payment_status==='paid'),refunds=rows.filter(o=>['refunded','partially_refunded'].includes(o.payment_status)),complete=paid.filter(o=>cost(ops[o.id])!==null);
  const revenue=paid.reduce((s,o)=>s+Number(o.total_cents),0),costs=complete.reduce((s,o)=>s+cost(ops[o.id]),0),partialRevenue=complete.reduce((s,o)=>s+Number(o.total_cents),0);
@@ -56,5 +68,5 @@ function calculateMargin(){
 marginForm.onsubmit=e=>{e.preventDefault();calculateMargin()};marginProduct.onchange=calculateMargin;
 
 
-async function load(){const b=$('#opsReload');b.disabled=true;try{const [o,x]=await Promise.all([all('customer_orders','id','id,created_at,items,total_cents,payment_status'),all('customer_order_operations','order_id')]);rows=o.sort((a,b)=>b.created_at.localeCompare(a.created_at));ops=Object.fromEntries(x.map(v=>[v.order_id,v]));render();status.textContent='Finances et fournisseurs';await loadMargins()}catch{status.textContent='Chargement impossible.'}finally{b.disabled=false}}
+async function load(){const b=$('#opsReload');b.disabled=true;exportButton.disabled=true;try{const [o,x]=await Promise.all([all('customer_orders','id','id,created_at,items,total_cents,payment_status'),all('customer_order_operations','order_id')]);rows=o.sort((a,b)=>b.created_at.localeCompare(a.created_at));ops=Object.fromEntries(x.map(v=>[v.order_id,v]));render();exportButton.disabled=!rows.some(o=>paidStates.has(o.payment_status));status.textContent='Finances et fournisseurs';await loadMargins()}catch{status.textContent='Chargement impossible.'}finally{b.disabled=false}}
 $('#opsReload').onclick=load;$('#opsSearch').oninput=()=>{page=1;render()};$('#opsFilter').onchange=()=>{page=1;render()};try{await auth();area.hidden=false;await load()}catch(e){status.textContent=e.message}
