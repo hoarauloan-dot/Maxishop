@@ -18,7 +18,37 @@ function show(p){d.replaceChildren(photo(p),make('h2','',p.name),make('p','produ
 function total(){return cart.reduce((n,x)=>{const p=find(x.id);return n+(p?cents(p)*x.qty:0)},0)/100}
 function showCart(){d.replaceChildren(make('h2','','Mon panier'));if(!loaded){d.append(make('p','muted','Catalogue indisponible. Réessaie après actualisation.'));open();return}update();if(cartAdjusted){d.append(make('p','preview-note','Le panier a été ajusté aux informations actuelles du catalogue. Vérifie les articles et les tailles.'));cartAdjusted=false}if(!cart.length){d.append(make('p','','Ton panier est vide.'),button('Continuer mes achats','outline',()=>modal.close()));open();return}
 for(const x of cart){const p=find(x.id);const line=make('section','cart-line'),info=make('div','cart-info');const thumb=photo(p);info.append(make('strong','',p.name),make('span','muted',money(p.price)+' / article'));if(sizes(p).length){const sel=sizeControl(p,x.size);sel.onchange=()=>{x.size=sel.value;update();showCart()};info.append(sel)}const controls=make('div','cart-quantity');const minus=button('−','outline',()=>{if(x.qty>1)x.qty--;else cart=cart.filter(y=>y!==x);update();showCart()});minus.setAttribute('aria-label','Diminuer la quantité');const plus=button('+','outline',()=>{if(used(x.id)<Number(p.stock)){x.qty++;update();showCart()}});plus.disabled=used(x.id)>=Number(p.stock);plus.setAttribute('aria-label','Augmenter la quantité');controls.append(minus,make('span','',String(x.qty)),plus);info.append(controls,button('Retirer','text-button',()=>{cart=cart.filter(y=>y!==x);update();showCart()}));line.append(thumb,info,make('strong','cart-amount',money(cents(p)*x.qty/100)));d.append(line)}
-const ready=cart.every(x=>validSize(find(x.id),x.size));const sum=make('div','cart-summary');sum.append(make('div','line','Sous-total des articles : '+money(total())),make('p','muted','Les articles sont conservés dans ta sélection. Le prix total, les frais éventuels et le délai seront confirmés à l’ouverture.'));const next=button('Commandes bientôt disponibles','primary',()=>{});next.disabled=true;sum.append(next,button('Continuer mes achats','outline',()=>modal.close()));if(!ready)sum.append(make('p','muted','Sélectionne les tailles manquantes avant de continuer.'));d.append(sum);open()}
+const ready=cart.every(x=>validSize(find(x.id),x.size));const sum=make('div','cart-summary');sum.append(make('div','line','Sous-total des articles : '+money(total())),make('p','muted','Les articles sont conservés dans ta sélection. Le prix total, les frais éventuels et le délai seront confirmés à l’ouverture.'));const next=button('Commander','primary',showCheckout);next.disabled=!ready;sum.append(next,button('Continuer mes achats','outline',()=>modal.close()));if(!ready)sum.append(make('p','muted','Sélectionne les tailles manquantes avant de continuer.'));d.append(sum);open()}
+// Préparation du parcours : les coordonnées restent en mémoire, jamais envoyées.
+let checkoutDraft={};
+function showCheckout(){
+ update();
+ if(!cart.length||!cart.every(x=>validSize(find(x.id),x.size))){showCart();return}
+ d.replaceChildren(make('h2','','Commander'),make('p','preview-note','Ouverture prochaine : ce formulaire permet de découvrir le parcours. Aucune commande ni aucun paiement ne sera enregistré. Utilise des coordonnées fictives.'));
+ const f=make('form','checkout-form');
+ f.autocomplete='off';
+ function field(label,name,type,max,required=true){
+  const l=make('label','',label),i=make('input');i.name=name;i.type=type;i.maxLength=max;i.required=required;i.value=checkoutDraft[name]||'';i.autocomplete='off';i.oninput=()=>{checkoutDraft[name]=i.value};l.append(i);f.append(l);return i
+ }
+ f.append(make('h3','','1. Coordonnées'));
+ field('Prénom','firstname','text',80);field('Nom','lastname','text',80);field('E-mail','email','email',254);field('Téléphone','phone','tel',30);
+ f.append(make('h3','','2. Livraison à La Réunion'));
+ field('Adresse','address','text',200);field('Complément d’adresse (facultatif)','extra','text',150,false);const zip=field('Code postal','zip','text',5);zip.inputMode='numeric';zip.pattern='974[0-9]{2}';zip.title='Code postal de La Réunion (974xx)';field('Commune','city','text',100);
+ f.append(make('p','muted','Destination : La Réunion, France.'));
+ const next=make('button','primary','Vérifier ma sélection');next.type='submit';f.append(next,button('Retour au panier','outline',showCart));
+ f.onsubmit=e=>{e.preventDefault();if(!f.reportValidity())return;for(const k of ['firstname','lastname','phone','address','city']){if(!f.elements[k].value.trim()){f.elements[k].focus();return}}checkoutDraft=Object.fromEntries(new FormData(f));showCheckoutSummary()};
+ d.append(f);open()
+}
+function showCheckoutSummary(){
+ update();if(!cart.length||!cart.every(x=>validSize(find(x.id),x.size))){showCart();return}
+ d.replaceChildren(make('h2','','Récapitulatif'),make('p','preview-note','Aperçu avant ouverture. Aucun achat ni paiement ne sera effectué.'));
+ const address=make('section','cart-summary');address.append(make('h3','','Livraison'),make('p','',checkoutDraft.firstname+' '+checkoutDraft.lastname),make('p','',checkoutDraft.address+(checkoutDraft.extra?' — '+checkoutDraft.extra:'')),make('p','',checkoutDraft.zip+' '+checkoutDraft.city+' — La Réunion'),make('p','muted',checkoutDraft.email+' · '+checkoutDraft.phone));d.append(address);
+ for(const x of cart){const p=find(x.id),line=make('section','cart-line'),info=make('div','cart-info');info.append(make('strong','',p.name),make('span','muted',(x.size?'Taille / pointure : '+x.size+' · ':'')+'Quantité : '+x.qty));line.append(photo(p),info,make('strong','cart-amount',money(cents(p)*x.qty/100)));d.append(line)}
+ const sum=make('div','cart-summary');sum.append(make('div','line','Sous-total indicatif : '+money(total())),make('p','muted','Livraison gratuite prévue ; frais éventuels et délai à confirmer avant ouverture.'),make('p','muted','Total définitif non disponible.'));
+ const l=make('label'),link=make('a','','Consulter le projet de CGV');link.href='conditions.html#cgv';link.target='_blank';link.rel='noopener noreferrer';l.append(link);sum.append(l);
+ const pay=button('Commander et payer','primary',()=>{});pay.disabled=true;sum.append(pay,make('p','muted','Paiement indisponible : la boutique est en préparation.'),button('Modifier mes coordonnées','outline',showCheckout),button('Retour au panier','outline',showCart));d.append(sum);open()
+}
+modal.addEventListener('close',()=>{checkoutDraft={};d.replaceChildren()});
 const PAGE_SIZE=16;
 let visibleLimit=PAGE_SIZE;
 const grid=$('#grid');
