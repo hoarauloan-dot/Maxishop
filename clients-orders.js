@@ -1,7 +1,7 @@
 import {db,$,make,money,normalize} from './api.js';
 const ref=id=>'#'+id.slice(0,8).toUpperCase(),date=t=>new Date(t).toLocaleString('fr-FR',{timeZone:'Indian/Reunion'}),eur=c=>c==null?'Non renseigné':money(Number(c)/100);
 const paidStates=new Set(['paid','partially_refunded','refunded']);
-const payLabels={pending:'En attente',paid:'Payé',expired:'Expiré',refunded:'Remboursé',partially_refunded:'Partiellement remboursé'};
+const payLabels={pending:'En attente',paid:'Payé',expired:'Expiré',failed:'Paiement refusé',abandoned:'Abandonnée',refunded:'Remboursé',partially_refunded:'Partiellement remboursé'};
 const fulfillment={nouvelle:'Nouvelle',preparation:'En préparation',fournisseur:'Fournisseur',expediee:'Expédiée',livree:'Livrée',annulee:'Annulée'};
 async function all(table,key,cols='*'){const out=[];for(let i=0;;i+=200){const {data,error}=await db.from(table).select(cols).order(key).range(i,i+199);if(error)throw error;out.push(...data);if(data.length<200)return out}}
 function control(t,cl,fn){const b=make('button',cl,t);b.type='button';b.onclick=fn;return b}
@@ -11,7 +11,7 @@ function field(form,label,type,value='',max=120){const l=make('label','',label),
 async function auth(){const {data:{user},error}=await db.auth.getUser();if(error||!user)throw Error('Connecte-toi depuis la gestion.');const {data:admin,error:err}=await db.from('admins').select('user_id').eq('user_id',user.id).maybeSingle();if(err||!admin)throw Error('Accès administrateur uniquement.')}
 function paginate(el,page,pages,set){el.replaceChildren();if(pages<=1)return;const prev=control('Précédent','outline',()=>set(page-1)),next=control('Suivant','outline',()=>set(page+1));prev.disabled=page<=1;next.disabled=page>=pages;el.append(prev,make('span','muted',page+' / '+pages),next)}
 
-let rows=[],page=1,sales=false;
+let rows=[],page=1,sales=false,orderView='all';
 const status=$('#liveStatus'),area=$('#liveArea');
 // Export opérationnel local : aucun envoi réseau, aucune donnée personnelle.
 function exportOrders(){
@@ -46,8 +46,14 @@ function prepareMessage(o,kind){
  else return;
  const panel=make('div','adminform'),label=make('label','','Message à vérifier avant envoi'),ta=make('textarea');ta.readOnly=true;ta.value='Objet : '+subject+'\\n\\n'+body;ta.rows=8;label.append(ta);panel.append(label);const msg=make('p','muted');panel.append(control('Copier le message','outline',async()=>{try{await navigator.clipboard.writeText(ta.value);msg.textContent='Message copié. Aucun e-mail envoyé.'}catch{ta.focus();ta.select();msg.textContent='Copie manuellement le texte sélectionné.'}}),msg);return panel
 }
+const viewTabs=make('div','category-tabs');
+$('#liveStats').after(viewTabs);
+function needsAction(o){return o.payment_status==='paid'&&!['livree','annulee'].includes(o.fulfillment_status)}
+function unpaid(o){return ['pending','expired','failed','abandoned'].includes(o.payment_status)}
+function drawViews(){viewTabs.replaceChildren();for(const [v,label,count] of [['all','Toutes',rows.length],['action','À traiter',rows.filter(needsAction).length],['unpaid','Non payées',rows.filter(unpaid).length],['history','Historique',rows.filter(o=>!needsAction(o)&&!unpaid(o)).length]]){const b=control(label+' ('+count+')',v===orderView?'active':'',()=>{orderView=v;page=1;render()});b.setAttribute('aria-pressed',String(v===orderView));viewTabs.append(b)}}
 function render(){
- const q=normalize($('#liveSearch').value),f=$('#liveFilter').value,st=$('#liveFulfillment').value,filtered=rows.filter(o=>(!f||o.payment_status===f)&&(!st||o.fulfillment_status===st)&&normalize([o.id,...o.items.map(x=>x.name??x.id)].join(' ')).includes(q));
+ drawViews();
+ const q=normalize($('#liveSearch').value),f=$('#liveFilter').value,st=$('#liveFulfillment').value,filtered=rows.filter(o=>(orderView==='all'||(orderView==='action'&&needsAction(o))||(orderView==='unpaid'&&unpaid(o))||(orderView==='history'&&!needsAction(o)&&!unpaid(o)))&&(!f||o.payment_status===f)&&(!st||o.fulfillment_status===st)&&normalize([o.id,...o.items.map(x=>x.name??x.id)].join(' ')).includes(q));
  const pages=Math.max(1,Math.ceil(filtered.length/20));page=Math.min(page,pages);
  $('#liveStats').replaceChildren(stat('Commandes',String(rows.length)),stat('Payées',String(rows.filter(o=>o.payment_status==='paid').length)),stat('À traiter',String(rows.filter(o=>o.payment_status==='paid'&&!['livree','annulee'].includes(o.fulfillment_status)).length)),stat('Livrées',String(rows.filter(o=>o.fulfillment_status==='livree').length)));
  const list=$('#liveList');list.replaceChildren();if(!filtered.length)list.append(make('p','muted',rows.length?'Aucun résultat.':'Aucune commande enregistrée.'));
