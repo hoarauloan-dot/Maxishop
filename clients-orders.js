@@ -17,7 +17,7 @@ const status=$('#liveStatus'),area=$('#liveArea');
 function exportOrders(){
  const cols=['Reference','Date de creation','Statut paiement','Statut traitement','Articles EUR','Transport EUR','Import EUR','Total commande EUR','Version CGV'];
  const cell=v=>{let s=String(v??'');if(/^[\s]*[=+@-]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
- const amount=n=>(Number(n)/100).toFixed(2).replace('.',',');
+ const amount=n=>n==null?'':(Number(n)/100).toFixed(2).replace('.',',');
  const data=rows.map(o=>[o.id,date(o.created_at),payLabels[o.payment_status]||o.payment_status,fulfillment[o.fulfillment_status]||o.fulfillment_status,amount(o.subtotal_cents),amount(o.shipping_cents),amount(o.import_cost_cents),amount(o.total_cents),o.legal_version]);
  const blob=new Blob(['\uFEFF'+[cols,...data].map(r=>r.map(cell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'});
  const url=URL.createObjectURL(blob),a=make('a');a.href=url;a.download='maxishop-commandes-'+new Date().toISOString().slice(0,10)+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -25,6 +25,27 @@ function exportOrders(){
 const exportButton=control('Exporter les commandes (CSV)','outline',exportOrders);
 exportButton.disabled=true;
 $('#liveReload').parentElement.append(exportButton);
+// Documents internes et messages préparés localement. Pas de facture fiscale ni d'envoi automatique.
+function orderDocument(o){
+ const w=window.open('','_blank');if(!w){status.textContent='Autorise les fenêtres contextuelles pour imprimer.';return}
+ w.opener=null;const doc=w.document;doc.title='MAXI SHOP — '+ref(o.id);
+ const root=doc.body;root.style.cssText='font:15px Arial,sans-serif;max-width:780px;margin:40px auto;padding:20px;color:#191919';
+ const add=(tag,v)=>{const n=doc.createElement(tag);n.textContent=v;root.append(n);return n};
+ add('h1','MAXI SHOP 974');add('h2','Fiche de commande — document interne');add('p','Ne constitue ni une facture ni une preuve de paiement.');
+ add('p','Référence complète : '+o.id);add('p','Création : '+date(o.created_at));add('p','Paiement : '+(payLabels[o.payment_status]||o.payment_status));
+ const c=o.customer||{};add('h3','Client et livraison');for(const k of ['firstname','lastname','name','email','phone','address','extra','zip','city'])if(typeof c[k]==='string'&&c[k])add('p',c[k]);
+ add('h3','Articles');for(const i of o.items)add('p',i.qty+' × '+(i.name??i.id)+(i.size?' — '+i.size:'')+' · '+(i.unit_cents==null?'Non renseigné':eur(Number(i.unit_cents)*Number(i.qty))));
+ add('p','Sous-total : '+eur(o.subtotal_cents));add('p','Transport : '+eur(o.shipping_cents));add('p','Import facturé : '+eur(o.import_cost_cents));add('h3','Total commande : '+eur(o.total_cents));
+ add('p','CGV : '+o.legal_version+' — '+date(o.accepted_at));const b=add('button','Imprimer / enregistrer en PDF');b.onclick=()=>{b.hidden=true;w.print();b.hidden=false};
+}
+function prepareMessage(o,kind){
+ const c=o.customer||{},name=String(c.firstname||'').trim(),greeting='Bonjour'+(name?' '+name:'')+',',reference='Commande '+ref(o.id);
+ let subject='',body='';
+ if(kind==='confirmation'){if(o.payment_status!=='paid')return;subject='Confirmation — '+reference;body=greeting+'\\n\\nNous confirmons la réception du paiement de '+eur(o.total_cents)+' pour votre commande '+ref(o.id)+'. Nous vous informerons de son avancement.\\n\\nMAXI SHOP 974';}
+ else if(kind==='shipping'){if(o.fulfillment_status!=='expediee'||!o.tracking||o.payment_status!=='paid')return;subject='Expédition — '+reference;body=greeting+'\\n\\nVotre commande '+ref(o.id)+' est indiquée comme expédiée. Référence de suivi : '+o.tracking+'.\\n\\nMAXI SHOP 974';}
+ else return;
+ const panel=make('div','adminform'),label=make('label','','Message à vérifier avant envoi'),ta=make('textarea');ta.readOnly=true;ta.value='Objet : '+subject+'\\n\\n'+body;ta.rows=8;label.append(ta);panel.append(label);const msg=make('p','muted');panel.append(control('Copier le message','outline',async()=>{try{await navigator.clipboard.writeText(ta.value);msg.textContent='Message copié. Aucun e-mail envoyé.'}catch{ta.focus();ta.select();msg.textContent='Copie manuellement le texte sélectionné.'}}),msg);return panel
+}
 function render(){
  const q=normalize($('#liveSearch').value),f=$('#liveFilter').value,st=$('#liveFulfillment').value,filtered=rows.filter(o=>(!f||o.payment_status===f)&&(!st||o.fulfillment_status===st)&&normalize([o.id,...o.items.map(x=>x.name??x.id)].join(' ')).includes(q));
  const pages=Math.max(1,Math.ceil(filtered.length/20));page=Math.min(page,pages);
@@ -37,7 +58,10 @@ function render(){
  const customer=o.customer||{};for(const [k,l] of Object.entries({firstname:'Prénom',lastname:'Nom',name:'Nom complet',email:'E-mail',phone:'Téléphone',address:'Adresse',extra:'Complément',zip:'Code postal',city:'Commune'})){if(typeof customer[k]==='string'&&customer[k])d.append(make('p','',l+' : '+customer[k]))}
  const form=make('form','adminform'),label=make('label','','État de traitement'),sel=make('select');options(sel,fulfillment,o.fulfillment_status);label.append(sel);form.append(label);const tracking=field(form,'Référence de suivi','text',o.tracking),note=field(form,'Note interne','textarea',o.note,1000),msg=make('p','muted'),save=make('button','primary','Enregistrer le suivi');save.type='submit';save.disabled=!paidStates.has(o.payment_status);sel.disabled=tracking.disabled=note.disabled=save.disabled;msg.setAttribute('role','status');form.append(save,msg);
  form.onsubmit=async e=>{e.preventDefault();if(!paidStates.has(o.payment_status)||save.disabled)return;save.disabled=true;try{const {data,error}=await db.from('customer_orders').update({fulfillment_status:sel.value,tracking:tracking.value.trim(),note:note.value.trim()}).eq('id',o.id).select('id,fulfillment_status,tracking,note').single();if(error)throw error;Object.assign(o,data);render();status.textContent='Suivi enregistré. Aucun effet sur le paiement.'}catch{msg.textContent='Enregistrement non confirmé.'}finally{save.disabled=!paidStates.has(o.payment_status)}};
- d.append(form);card.append(d);list.append(card)}
+ d.append(form);
+ const docs=make('details');docs.append(make('summary','','Documents et messages'),control('Imprimer la fiche de commande','outline',()=>orderDocument(o)));
+ const messages=make('div','adminform');if(o.payment_status==='paid'){messages.append(control('Préparer la confirmation de paiement','outline',()=>{const p=prepareMessage(o,'confirmation');if(p)preview.replaceChildren(p)}));if(o.fulfillment_status==='expediee'&&o.tracking)messages.append(control('Préparer le message d’expédition','outline',()=>{const p=prepareMessage(o,'shipping');if(p)preview.replaceChildren(p)}))}else messages.append(make('p','muted','Aucun message de confirmation de paiement pour cette commande.'));
+ const preview=make('div');messages.append(preview);docs.append(messages);d.append(docs);card.append(d);list.append(card)}
  paginate($('#livePager'),page,pages,p=>{page=p;render()});
 }
 async function load(){const b=$('#liveReload');b.disabled=true;exportButton.disabled=true;try{const [data,cfg]=await Promise.all([all('customer_orders','id','id,created_at,customer,items,subtotal_cents,shipping_cents,import_cost_cents,total_cents,legal_version,accepted_at,payment_status,fulfillment_status,tracking,note'),db.from('live_checkout_config').select('sales_enabled').single()]);if(cfg.error)throw cfg.error;rows=data.sort((a,b)=>b.created_at.localeCompare(a.created_at));sales=cfg.data.sales_enabled;$('#liveOpening').textContent=sales?'Boutique ouverte.':'Ouverture prochaine — aucune nouvelle commande ne peut être acceptée pour le moment.';render();exportButton.disabled=rows.length===0;status.textContent='Gestion des commandes clients'}catch{status.textContent='Chargement impossible.'}finally{b.disabled=false}}
