@@ -13,6 +13,18 @@ function paginate(el,page,pages,set){el.replaceChildren();if(pages<=1)return;con
 
 let rows=[],page=1,sales=false;
 const status=$('#liveStatus'),area=$('#liveArea');
+// Export opérationnel local : aucun envoi réseau, aucune donnée personnelle.
+function exportOrders(){
+ const cols=['Reference','Date de creation','Statut paiement','Statut traitement','Articles EUR','Transport EUR','Import EUR','Total commande EUR','Version CGV'];
+ const cell=v=>{let s=String(v??'');if(/^[\s]*[=+@-]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+ const amount=n=>(Number(n)/100).toFixed(2).replace('.',',');
+ const data=rows.map(o=>[o.id,date(o.created_at),payLabels[o.payment_status]||o.payment_status,fulfillment[o.fulfillment_status]||o.fulfillment_status,amount(o.subtotal_cents),amount(o.shipping_cents),amount(o.import_cost_cents),amount(o.total_cents),o.legal_version]);
+ const blob=new Blob(['\uFEFF'+[cols,...data].map(r=>r.map(cell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'});
+ const url=URL.createObjectURL(blob),a=make('a');a.href=url;a.download='maxishop-commandes-'+new Date().toISOString().slice(0,10)+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+const exportButton=control('Exporter les commandes (CSV)','outline',exportOrders);
+exportButton.disabled=true;
+$('#liveReload').parentElement.append(exportButton);
 function render(){
  const q=normalize($('#liveSearch').value),f=$('#liveFilter').value,st=$('#liveFulfillment').value,filtered=rows.filter(o=>(!f||o.payment_status===f)&&(!st||o.fulfillment_status===st)&&normalize([o.id,...o.items.map(x=>x.name??x.id)].join(' ')).includes(q));
  const pages=Math.max(1,Math.ceil(filtered.length/20));page=Math.min(page,pages);
@@ -28,6 +40,6 @@ function render(){
  d.append(form);card.append(d);list.append(card)}
  paginate($('#livePager'),page,pages,p=>{page=p;render()});
 }
-async function load(){const b=$('#liveReload');b.disabled=true;try{const [data,cfg]=await Promise.all([all('customer_orders','id','id,created_at,customer,items,subtotal_cents,shipping_cents,import_cost_cents,total_cents,legal_version,accepted_at,payment_status,fulfillment_status,tracking,note'),db.from('live_checkout_config').select('sales_enabled').single()]);if(cfg.error)throw cfg.error;rows=data.sort((a,b)=>b.created_at.localeCompare(a.created_at));sales=cfg.data.sales_enabled;$('#liveOpening').textContent=sales?'Boutique ouverte.':'Ouverture prochaine — aucune nouvelle commande ne peut être acceptée pour le moment.';render();status.textContent='Gestion des commandes clients'}catch{status.textContent='Chargement impossible.'}finally{b.disabled=false}}
+async function load(){const b=$('#liveReload');b.disabled=true;exportButton.disabled=true;try{const [data,cfg]=await Promise.all([all('customer_orders','id','id,created_at,customer,items,subtotal_cents,shipping_cents,import_cost_cents,total_cents,legal_version,accepted_at,payment_status,fulfillment_status,tracking,note'),db.from('live_checkout_config').select('sales_enabled').single()]);if(cfg.error)throw cfg.error;rows=data.sort((a,b)=>b.created_at.localeCompare(a.created_at));sales=cfg.data.sales_enabled;$('#liveOpening').textContent=sales?'Boutique ouverte.':'Ouverture prochaine — aucune nouvelle commande ne peut être acceptée pour le moment.';render();exportButton.disabled=rows.length===0;status.textContent='Gestion des commandes clients'}catch{status.textContent='Chargement impossible.'}finally{b.disabled=false}}
 $('#liveReload').onclick=load;for(const k of ['liveSearch','liveFilter','liveFulfillment'])$('#'+k)[k==='liveSearch'?'oninput':'onchange']=()=>{page=1;render()};
 try{await auth();area.hidden=false;await load()}catch(e){status.textContent=e.message}
