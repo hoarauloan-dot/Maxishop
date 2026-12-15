@@ -19,7 +19,29 @@ function total(){return cart.reduce((n,x)=>{const p=find(x.id);return n+(p?cents
 function showCart(){d.replaceChildren(make('h2','','Mon panier'));if(!loaded){d.append(make('p','muted','Catalogue indisponible. Réessaie après actualisation.'));open();return}update();if(cartAdjusted){d.append(make('p','preview-note','Le panier a été ajusté aux informations actuelles du catalogue. Vérifie les articles et les tailles.'));cartAdjusted=false}if(!cart.length){d.append(make('p','','Ton panier est vide.'),button('Continuer mes achats','outline',()=>modal.close()));open();return}
 for(const x of cart){const p=find(x.id);const line=make('section','cart-line'),info=make('div','cart-info');const thumb=photo(p);info.append(make('strong','',p.name),make('span','muted',money(p.price)+' / article'));if(sizes(p).length){const sel=sizeControl(p,x.size);sel.onchange=()=>{x.size=sel.value;update();showCart()};info.append(sel)}const controls=make('div','cart-quantity');const minus=button('−','outline',()=>{if(x.qty>1)x.qty--;else cart=cart.filter(y=>y!==x);update();showCart()});minus.setAttribute('aria-label','Diminuer la quantité');const plus=button('+','outline',()=>{if(used(x.id)<Number(p.stock)){x.qty++;update();showCart()}});plus.disabled=used(x.id)>=Number(p.stock);plus.setAttribute('aria-label','Augmenter la quantité');controls.append(minus,make('span','',String(x.qty)),plus);info.append(controls,button('Retirer','text-button',()=>{cart=cart.filter(y=>y!==x);update();showCart()}));line.append(thumb,info,make('strong','cart-amount',money(cents(p)*x.qty/100)));d.append(line)}
 const ready=cart.every(x=>validSize(find(x.id),x.size));const sum=make('div','cart-summary');sum.append(make('div','line','Sous-total des articles : '+money(total())),make('p','muted','Les articles sont conservés dans ta sélection. Le prix total, les frais éventuels et le délai seront confirmés à l’ouverture.'));const next=button('Commandes bientôt disponibles','primary',()=>{});next.disabled=true;sum.append(next,button('Continuer mes achats','outline',()=>modal.close()));if(!ready)sum.append(make('p','muted','Sélectionne les tailles manquantes avant de continuer.'));d.append(sum);open()}
-function render(){const q=$('#search').value,s=$('#subFilter').value;let rows=products.filter(p=>(category==='Tout'||p.category===category)&&(!s||normalize(p.subcategory)===normalize(s))&&matchesProduct(p,q));if($('#sort').value==='az')rows.sort((a,b)=>a.name.localeCompare(b.name));if($('#sort').value==='price')rows.sort((a,b)=>a.price-b.price);$('#total').textContent=rows.length+' article(s)';const g=$('#grid');g.replaceChildren();for(const p of rows){const b=make('button','product');b.append(photo(p),make('p','category',p.category+' / '+p.subcategory),make('strong','',p.name),make('p','price',money(p.price)+(p.price==null?'':' · indicatif')));b.onclick=()=>show(p);g.append(b)}if(!rows.length)g.append(make('p','','Aucun article publié dans cette sélection.'))}
+const PAGE_SIZE=16;
+let visibleLimit=PAGE_SIZE;
+const grid=$('#grid');
+const pager=make('div');pager.style.cssText='display:flex;flex-direction:column;align-items:center;gap:12px;margin:28px 0 0';
+const progress=make('p','muted');progress.style.margin='0';progress.setAttribute('role','status');
+const more=button('Voir plus','outline',()=>{visibleLimit+=PAGE_SIZE;render(false)});
+const less=button('Voir moins','outline',()=>{visibleLimit=PAGE_SIZE;render(false);$('#catalogue').scrollIntoView({block:'start'})});
+pager.append(progress,more,less);grid.after(pager);pager.hidden=true;
+function render(reset=true){
+ if(reset)visibleLimit=PAGE_SIZE;
+ const q=$('#search').value,s=$('#subFilter').value;
+ let rows=products.filter(p=>(category==='Tout'||p.category===category)&&(!s||normalize(p.subcategory)===normalize(s))&&matchesProduct(p,q));
+ if($('#sort').value==='az')rows.sort((a,b)=>a.name.localeCompare(b.name));
+ if($('#sort').value==='price')rows.sort((a,b)=>a.price-b.price);
+ $('#total').textContent=rows.length+' article(s)';
+ grid.replaceChildren();
+ const shown=rows.slice(0,visibleLimit);
+ for(const p of shown){const b=make('button','product');b.append(photo(p),make('p','category',p.category+' / '+p.subcategory),make('strong','',p.name),make('p','price',money(p.price)+(p.price==null?'':' · indicatif')));b.onclick=()=>show(p);grid.append(b)}
+ if(!rows.length)grid.append(make('p','','Aucun article publié dans cette sélection.'));
+ pager.hidden=rows.length<=PAGE_SIZE;progress.textContent=shown.length+' articles affichés sur '+rows.length;
+ more.hidden=shown.length>=rows.length;less.hidden=visibleLimit<=PAGE_SIZE;
+}
+
 for(const c of cats){const b=make('button',c==='Tout'?'active':'',c);b.onclick=()=>{category=c;$('#subFilter').value='';fillSelect($('#subFilter'),subcategories(products,category));document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('active',x===b));render()};$('#nav').append(b)}$('#search').oninput=render;$('#sort').onchange=render;$('#subFilter').onchange=render;
 
 $('#cartBtn').onclick=showCart;
