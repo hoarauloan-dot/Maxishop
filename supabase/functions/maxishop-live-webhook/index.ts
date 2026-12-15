@@ -33,11 +33,27 @@ Deno.serve(async (request: Request) => {
   if (!await validSignature(raw, request.headers.get('stripe-signature') ?? '', secret)) return json({ error: 'invalid_signature' }, 400);
   let event: Record<string, unknown>;
   try { event = JSON.parse(raw); } catch { return json({ error: 'invalid_json' }, 400); }
+  if (event.livemode !== true || event.account && event.account !== 'acct_1UmI7M90Q48mVFgJ') return json({ error: 'invalid_account' }, 400);
+  const stripeHeaders = { authorization: `Bearer ${stripeKey}` };
+  if (['refund.created','refund.updated','refund.failed'].includes(String(event.type))) {
+    const refundObject = (event.data as { object?: Record<string, unknown> } | undefined)?.object;
+    if (typeof refundObject?.id !== 'string' || !/^re_[A-Za-z0-9_]+$/.test(refundObject.id)) return json({ error: 'invalid_refund' }, 400);
+    const accountResponse = await fetch('https://api.stripe.com/v1/account', { headers: stripeHeaders, signal: AbortSignal.timeout(15000) });
+    const refundResponse = await fetch('https://api.stripe.com/v1/refunds/' + encodeURIComponent(refundObject.id), { headers: stripeHeaders, signal: AbortSignal.timeout(15000) });
+    if (!accountResponse.ok || !refundResponse.ok) return json({ error: 'stripe_unavailable' }, 503);
+    const account = await accountResponse.json(), refund = await refundResponse.json();
+    if (account.id !== 'acct_1UmI7M90Q48mVFgJ' || refund.id !== refundObject.id || !refund.livemode || !Number.isSafeInteger(refund.amount) || refund.amount<=0 || refund.currency!=='eur' || typeof refund.payment_intent!=='string') return json({ error: 'refund_mismatch' }, 400);
+    const intentResponse = await fetch('https://api.stripe.com/v1/payment_intents/' + encodeURIComponent(refund.payment_intent), { headers: stripeHeaders, signal: AbortSignal.timeout(15000) });
+    if (!intentResponse.ok) return json({ error: 'stripe_unavailable' }, 503);
+    const intent = await intentResponse.json(), orderId = intent.metadata?.order_id;
+    if (intent.id !== refund.payment_intent || !intent.livemode || intent.metadata?.environment !== 'maxishop-live' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId??'')) return json({ error: 'refund_order_mismatch' }, 400);
+    const response = await fetch(new URL('/rest/v1/rpc/record_verified_live_refund', base), { method:'POST', headers:{ apikey:serviceKey, authorization:`Bearer ${serviceKey}`, 'content-type':'application/json' }, body:JSON.stringify({p_order:orderId,p_refund:refund.id,p_amount:refund.amount,p_state:refund.status}) });
+    return response.ok ? json({received:true}) : json({error:'refund_reconciliation_failed'},500);
+  }
   const types = new Set(['checkout.session.completed', 'checkout.session.expired', 'checkout.session.async_payment_succeeded', 'checkout.session.async_payment_failed']);
   if (!types.has(String(event.type))) return json({ received: true });
   const session = (event.data as { object?: Record<string, unknown> } | undefined)?.object;
   if (!session || session.object !== 'checkout.session' || event.livemode !== true || event.account && event.account !== 'acct_1UmI7M90Q48mVFgJ' || typeof event.id !== 'string' || !/^evt_[A-Za-z0-9_]+$/.test(event.id) || typeof session.id !== 'string' || !/^cs_live_[A-Za-z0-9_]+$/.test(session.id)) return json({ error: 'invalid_session' }, 400);
-  const stripeHeaders = { authorization: `Bearer ${stripeKey}` };
   const [accountResponse, sessionResponse] = await Promise.all([
     fetch('https://api.stripe.com/v1/account', { headers: stripeHeaders, signal: AbortSignal.timeout(15000) }),
     fetch('https://api.stripe.com/v1/checkout/sessions/' + encodeURIComponent(session.id), { headers: stripeHeaders, signal: AbortSignal.timeout(15000) })
