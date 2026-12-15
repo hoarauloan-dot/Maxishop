@@ -33,7 +33,7 @@ Deno.serve(async (request: Request) => {
   const order = crypto.randomUUID();
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   const digest = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))));
-  let reserved = false, sessionCreated = false;
+  let reserved = false, stripeAttempted = false, sessionId = '';
   try {
     const quote = await rpc('begin_live_checkout', { p_order: order, p_customer: input.customer, p_items: input.items, p_token_hash: digest }, base, service);
     reserved = true;
@@ -62,15 +62,24 @@ Deno.serve(async (request: Request) => {
       params.set(`line_items[${n}][quantity]`, '1');
       n++;
     }
+    stripeAttempted = true;
     const sessionResponse = await fetch('https://api.stripe.com/v1/checkout/sessions', { method: 'POST', headers: { authorization: `Bearer ${stripe}`, 'content-type': 'application/x-www-form-urlencoded', 'idempotency-key': order }, body: params });
     if (!sessionResponse.ok) throw Error('Stripe session creation failed');
-    const session = await sessionResponse.json(); sessionCreated = true;
+    const session = await sessionResponse.json();
+    if (typeof session.id === 'string' && /^cs_live_[A-Za-z0-9_]+$/.test(session.id)) sessionId = session.id;
     if (!session.livemode || !String(session.id).startsWith('cs_live_') || !Number.isSafeInteger(session.amount_total) || session.amount_total !== quote.total_cents || !session.url || !session.expires_at) throw Error('Stripe session mismatch');
     await rpc('attach_live_session', { p_order: order, p_session: session.id, p_expires: new Date(session.expires_at * 1000).toISOString() }, base, service);
     return reply({ order, token, url: session.url });
   } catch {
-    // Keep the reservation if Stripe may have created a payable session; reconcile manually.
-    if (reserved && !sessionCreated) await rpc('cancel_live_checkout', { p_order: order }, base, service).catch(() => undefined);
+    // A failed Stripe request may still have created a session. Never release its
+    // reservation unless creation was never attempted or expiry is confirmed.
+    if (reserved && !stripeAttempted) await rpc('cancel_live_checkout', { p_order: order }, base, service).catch(() => undefined);
+    if (reserved && sessionId) {
+      try {
+        const expired = await fetch('https://api.stripe.com/v1/checkout/sessions/' + encodeURIComponent(sessionId) + '/expire', { method: 'POST', headers: { authorization: `Bearer ${stripe}` } });
+        if (expired.ok && (await expired.json()).status === 'expired') await rpc('cancel_live_checkout', { p_order: order }, base, service).catch(() => undefined);
+      } catch { /* Leave the reservation for manual reconciliation if expiry is uncertain. */ }
+    }
     return reply({ error: 'checkout_unavailable' }, 503);
   }
 });
