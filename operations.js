@@ -29,7 +29,7 @@ function render(){
  for(const [k,t] of Object.entries(fields)){const v=field(form,t,'number',x[k]==null?'':String(Number(x[k])/100));v.min='0';v.max='999999.99';v.step='0.01';inputs[k]=v}
  inputs.internal_note=field(form,'Note interne','textarea',x.internal_note,1000);
  const msg=make('p','muted'),save=make('button','primary','Enregistrer les coûts et le suivi');save.type='submit';msg.setAttribute('role','status');form.append(save,msg);
- form.onsubmit=async e=>{e.preventDefault();save.disabled=true;const row={order_id:o.id,supplier_status:sel.value};for(const [k,v] of Object.entries(inputs))row[k]=k in fields?(v.value===''?null:Math.round(Number(v.value)*100)):k==='expected_delivery'?(v.value||null):v.value.trim();try{const {data,error}=await db.from('customer_order_operations').upsert(row,{onConflict:'order_id'}).select('*').single();if(error)throw error;ops[o.id]=data;render();status.textContent='Suivi fournisseur enregistré.'}catch{msg.textContent='Enregistrement non confirmé.';save.disabled=false}};
+ form.onsubmit=async e=>{e.preventDefault();if(save.disabled||!form.reportValidity())return;save.disabled=true;const row={order_id:o.id,supplier_status:sel.value};for(const [k,v] of Object.entries(inputs))row[k]=k in fields?(v.value===''?null:Math.round(Number(v.value)*100)):k==='expected_delivery'?(v.value||null):v.value.trim();try{const {data,error}=await db.from('customer_order_operations').upsert(row,{onConflict:'order_id'}).select('*').single();if(error)throw error;ops[o.id]=data;render();status.textContent='Suivi fournisseur enregistré.'}catch{msg.textContent='Enregistrement non confirmé.';save.disabled=false}};
  d.append(form);card.append(d);list.append(card)}
  paginate($('#opsPager'),page,pages,p=>{page=p;render()})
 }
