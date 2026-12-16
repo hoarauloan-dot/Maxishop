@@ -1,7 +1,11 @@
-const headers = { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': 'https://maxishop974-preview.hoarauloan.workers.dev', 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST, OPTIONS' };
-const reply = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers });
+const baseHeaders = { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST, OPTIONS' };
+const canonical = 'https://boutique.maxishop974.workers.dev';
+const origins = new Set([canonical, 'https://maxishop974-preview.hoarauloan.workers.dev', 'https://maxishop974-preview.maxishop974.workers.dev', 'https://boutique.hoarauloan.workers.dev', 'https://maxishop.maxishop974.workers.dev']);
 Deno.serve(async (request: Request) => {
-  if (request.headers.get('origin') !== 'https://maxishop974-preview.hoarauloan.workers.dev') return reply({ error: 'origin_forbidden' }, 403);
+  const origin = request.headers.get('origin') ?? '';
+  const headers = { ...baseHeaders, 'access-control-allow-origin': origins.has(origin) ? origin : canonical, 'vary': 'Origin' };
+  const reply = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers });
+  if (!origins.has(origin)) return reply({ error: 'origin_forbidden' }, 403);
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
   if (request.method !== 'POST') return reply({ error: 'method_not_allowed' }, 405);
   const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
