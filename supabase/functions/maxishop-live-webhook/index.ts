@@ -42,11 +42,15 @@ Deno.serve(async (request: Request) => {
     const refundResponse = await fetch('https://api.stripe.com/v1/refunds/' + encodeURIComponent(refundObject.id), { headers: stripeHeaders, signal: AbortSignal.timeout(15000) });
     if (!accountResponse.ok || !refundResponse.ok) return json({ error: 'stripe_unavailable' }, 503);
     const account = await accountResponse.json(), refund = await refundResponse.json();
-    if (account.id !== 'acct_1UmI7M90Q48mVFgJ' || refund.id !== refundObject.id || !refund.livemode || !Number.isSafeInteger(refund.amount) || refund.amount<=0 || refund.currency!=='eur' || typeof refund.payment_intent!=='string') return json({ error: 'refund_mismatch' }, 400);
+    if (account.id !== 'acct_1UmI7M90Q48mVFgJ' || refund.id !== refundObject.id || !refund.livemode) return json({ error: 'refund_mismatch' }, 400);
+    // Another integration can also issue refunds on this Stripe account.
+    if (typeof refund.payment_intent !== 'string') return json({ received: true });
     const intentResponse = await fetch('https://api.stripe.com/v1/payment_intents/' + encodeURIComponent(refund.payment_intent), { headers: stripeHeaders, signal: AbortSignal.timeout(15000) });
     if (!intentResponse.ok) return json({ error: 'stripe_unavailable' }, 503);
     const intent = await intentResponse.json(), orderId = intent.metadata?.order_id;
-    if (intent.id !== refund.payment_intent || !intent.livemode || intent.metadata?.environment !== 'maxishop-live' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId??'')) return json({ error: 'refund_order_mismatch' }, 400);
+    if (intent.id !== refund.payment_intent || !intent.livemode) return json({ error: 'refund_order_mismatch' }, 400);
+    if (intent.metadata?.environment !== 'maxishop-live') return json({ received: true });
+    if (!Number.isSafeInteger(refund.amount) || refund.amount <= 0 || refund.currency !== 'eur' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId??'')) return json({ error: 'refund_order_mismatch' }, 400);
     const orderResponse = await fetch(new URL('/rest/v1/customer_orders?select=stripe_session_id&id=eq.' + encodeURIComponent(orderId), base), { headers: { apikey: serviceKey, authorization: `Bearer ${serviceKey}` }, signal: AbortSignal.timeout(15000) });
     if (!orderResponse.ok) return json({ error: 'order_unavailable' }, 503);
     const [order] = await orderResponse.json();
@@ -69,7 +73,9 @@ Deno.serve(async (request: Request) => {
   if (!accountResponse.ok || !sessionResponse.ok) return json({ error: 'stripe_unavailable' }, 503);
   const account = await accountResponse.json(), verified = await sessionResponse.json();
   const orderId = verified.metadata?.order_id;
-  if (account.id !== 'acct_1UmI7M90Q48mVFgJ' || verified.id !== session.id || verified.livemode !== true || verified.metadata?.environment !== 'maxishop-live' || verified.client_reference_id !== orderId || verified.mode !== 'payment' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId ?? '') || !Number.isSafeInteger(verified.amount_total) || verified.amount_total < 1 || verified.currency !== 'eur') return json({ error: 'invalid_order' }, 400);
+  if (account.id !== 'acct_1UmI7M90Q48mVFgJ' || verified.id !== session.id || verified.livemode !== true) return json({ error: 'invalid_order' }, 400);
+  if (verified.metadata?.environment !== 'maxishop-live') return json({ received: true });
+  if (verified.client_reference_id !== orderId || verified.mode !== 'payment' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId ?? '') || !Number.isSafeInteger(verified.amount_total) || verified.amount_total < 1 || verified.currency !== 'eur') return json({ error: 'invalid_order' }, 400);
   const response = await fetch(new URL('/rest/v1/rpc/reconcile_live_checkout', base), {
     method: 'POST', headers: { apikey: serviceKey, authorization: `Bearer ${serviceKey}`, 'content-type': 'application/json' },
     body: JSON.stringify({ p_event: event.id, p_type: event.type, p_order: orderId, p_session: verified.id, p_amount: verified.amount_total, p_currency: verified.currency, p_paid: verified.payment_status === 'paid' && verified.status === 'complete' })
