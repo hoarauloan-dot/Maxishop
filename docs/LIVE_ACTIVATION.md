@@ -1,6 +1,6 @@
 # MAXI SHOP 974 — ouverture réelle (verrouillée)
 
-État au 15 décembre 2026 : `live_checkout_config.sales_enabled=false`, avec une contrainte SQL qui interdit `true`. Aucun achat réel ne doit être tenté. Le code ci-dessous est préparé pour une activation ultérieure après validations.
+État vérifié au 16 décembre 2026 : `live_checkout_config.sales_enabled=false`, avec une contrainte SQL qui interdit `true`. Aucun achat réel ne doit être tenté. La clé Stripe restreinte et le secret du webhook sont configurés côté Supabase ; la destination Stripe est activée avec les 7 événements prévus. La signature invalide est refusée (HTTP 400) et la commande est toujours refusée sous verrou (HTTP 423). Aucun événement de paiement réel n'a encore été rapproché.
 
 ## Parcours prévu
 
@@ -14,12 +14,12 @@
 
 - Informations professionnelles et régime fiscal vérifiés : SIRET, identité et adresse, mention et calcul de TVA applicables, CGV définitives. Les modèles de facture et d'avoir doivent ensuite être validés avec leurs mentions complètes. Le registre de numérotation seul ne constitue pas un document conforme.
 - Transport, frais d'import facturés, disponibilité réelle des tailles, provenance et délais confirmés. Compléter `live_checkout_config.import_cents` et `legal_version` uniquement avec des valeurs approuvées.
-- Clé Stripe réelle restreinte dans les secrets Supabase sous `MAXISHOP_STRIPE_LIVE_KEY` ; secret de signature sous `MAXISHOP_STRIPE_WEBHOOK_SECRET`. Ne jamais les mettre dans GitHub, le navigateur ou un journal. Le compte attendu est `acct_1UmI7M90Q48mVFgJ`.
-- Enregistrer l'endpoint HTTPS `https://ybfuprezzfdgobqxqxnu.supabase.co/functions/v1/maxishop-live-webhook` dans Stripe avec les événements `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `refund.created`, `refund.updated`, `refund.failed`. Définir le secret côté serveur avant d'activer l'endpoint, pour éviter des livraisons en échec. Les avoirs exigent désormais un remboursement confirmé dans le registre vérifié.
+- Clé Stripe réelle restreinte configurée dans les secrets Supabase sous `MAXISHOP_STRIPE_LIVE_KEY` ; secret de signature sous `MAXISHOP_STRIPE_WEBHOOK_SECRET`. Ne jamais les mettre dans GitHub, le navigateur ou un journal. Le compte attendu est `acct_1UmI7M90Q48mVFgJ`. Contrôler à nouveau ces secrets après toute rotation.
+- Destination HTTPS `https://ybfuprezzfdgobqxqxnu.supabase.co/functions/v1/maxishop-live-webhook` enregistrée et activée dans Stripe avec les événements `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `refund.created`, `refund.updated`, `refund.failed`. Il reste à vérifier une livraison et un rapprochement réels après l'ouverture autorisée. Les avoirs exigent un remboursement confirmé dans le registre vérifié.
 - Connecter un expéditeur transactionnel vérifié et tester le traitement idempotent des tâches `live_notification_jobs`. Une tâche en file n'est pas un message envoyé.
 - Vérifier le retour client et la conservation du code de suivi sur iPhone, le paiement asynchrone, l'expiration, l'échec, la reprise après panne, les quantités simultanées, le remboursement et les avoirs en environnement isolé. Aucun paiement réel durant la préparation.
 - Une revue finale et une migration spécifique seront nécessaires pour retirer la contrainte `sales_enabled=false`. Ne jamais lever ce verrou par une modification isolée.
 
 ## Vérifications faites sans vente réelle
 
-Migration de réservation appliquée ; appel SQL refusé sous verrou sans insertion de commande ni de réservation. Fonction Checkout déployée et testée par requête de contrôle : HTTP 503 `checkout_unavailable` tant que la clé serveur manque. Le webhook n'a pas reçu de notification réelle, aucun document fiscal ni e-mail n'a été émis.
+Migration de réservation appliquée ; appel SQL refusé sous verrou sans insertion de commande ni de réservation. Fonction Checkout déployée et testée par requête de contrôle : HTTP 423 `sales_locked` avec clé détectée. Le webhook répond HTTP 400 `invalid_signature` à une requête falsifiée ; ce contrôle ne constitue pas un test de livraison valide. Six contrôles simulés couvrent notamment les remboursements et l'ignorance des événements issus d'autres intégrations du même compte Stripe. Aucune commande réelle, facture, note de crédit ni tâche de notification réelle n'existe ; les quatre anciennes commandes test sont conservées. Aucun document fiscal ni e-mail réel n'a été émis. Le SIRET et les mentions de TVA restent absents du profil vendeur dans Supabase.
