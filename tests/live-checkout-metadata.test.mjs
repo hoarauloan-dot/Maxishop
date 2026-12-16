@@ -10,13 +10,13 @@ globalThis.Deno = {
 await import('../supabase/functions/maxishop-live-checkout/index.ts');
 
 test('Checkout passes the same order reference to its PaymentIntent for refunds', async () => {
-  let checkoutParams;
+  let checkoutParams, savedCustomer;
   const quote = { total_cents: 6000, shipping_cents: 0, import_cost_cents: 0, items: [{ id: 'item', name: 'Article', size: 'M', qty: 1, unit_cents: 6000 }] };
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   globalThis.fetch = async (input, options = {}) => {
     const url = String(input);
     if (url.includes('/live_checkout_config?')) return json([{ sales_enabled: true, shipping_cents: 0, import_cents: 0, legal_version: 'mock' }]);
-    if (url.endsWith('/rpc/begin_live_checkout')) return json(quote);
+    if (url.endsWith('/rpc/begin_live_checkout')) { savedCustomer = JSON.parse(options.body).p_customer; return json(quote); }
     if (url.endsWith('/rpc/attach_live_session')) return json(null);
     if (url.endsWith('/v1/account')) return json({ id: 'acct_1UmI7M90Q48mVFgJ' });
     if (url.endsWith('/v1/checkout/sessions')) {
@@ -27,7 +27,7 @@ test('Checkout passes the same order reference to its PaymentIntent for refunds'
   };
   const response = await handler(new Request('https://example.supabase.co/functions/v1/maxishop-live-checkout', {
     method: 'POST', headers: { origin, 'content-type': 'application/json' },
-    body: JSON.stringify({ accepted: true, expected_total_cents: 6000, customer: { email: 'client@example.org' }, items: [{ id: 'item', qty: 1 }] })
+    body: JSON.stringify({ accepted: true, customs_acknowledged: true, expected_total_cents: 6000, customer: { email: 'client@example.org' }, items: [{ id: 'item', qty: 1 }] })
   }));
   const body = await response.json();
   assert.equal(response.status, 200);
@@ -36,6 +36,7 @@ test('Checkout passes the same order reference to its PaymentIntent for refunds'
   assert.equal(checkoutParams.get('metadata[order_id]'), body.order);
   assert.equal(checkoutParams.get('payment_intent_data[metadata][order_id]'), body.order);
   assert.equal(checkoutParams.get('payment_intent_data[metadata][environment]'), 'maxishop-live');
+  assert.equal(savedCustomer.customs_acknowledged, true);
 });
 
 test('a session is expired before canceling its reservation when attaching fails', async () => {
@@ -54,7 +55,7 @@ test('a session is expired before canceling its reservation when attaching fails
   };
   const response = await handler(new Request('https://example.supabase.co/functions/v1/maxishop-live-checkout', {
     method: 'POST', headers: { origin, 'content-type': 'application/json' },
-    body: JSON.stringify({ accepted: true, expected_total_cents: 6000, customer: { email: 'client@example.org' }, items: [{ id: 'item', qty: 1 }] })
+    body: JSON.stringify({ accepted: true, customs_acknowledged: true, expected_total_cents: 6000, customer: { email: 'client@example.org' }, items: [{ id: 'item', qty: 1 }] })
   }));
   assert.equal(response.status, 503);
   assert.ok(calls.findIndex(url => url.endsWith('/v1/checkout/sessions/cs_live_mock/expire')) < calls.findIndex(url => url.endsWith('/rpc/cancel_live_checkout')));
@@ -73,8 +74,38 @@ test('an uncertain Stripe creation keeps the reservation for reconciliation', as
   };
   const response = await handler(new Request('https://example.supabase.co/functions/v1/maxishop-live-checkout', {
     method: 'POST', headers: { origin, 'content-type': 'application/json' },
-    body: JSON.stringify({ accepted: true, expected_total_cents: 6000, customer: { email: 'client@example.org' }, items: [{ id: 'item', qty: 1 }] })
+    body: JSON.stringify({ accepted: true, customs_acknowledged: true, expected_total_cents: 6000, customer: { email: 'client@example.org' }, items: [{ id: 'item', qty: 1 }] })
   }));
   assert.equal(response.status, 503);
   assert.equal(calls.some(url => url.endsWith('/rpc/cancel_live_checkout')), false);
+});
+
+test('checkout rejects a missing customs acknowledgement before reserving stock', async () => {
+  let reserved = false;
+  const json = body => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+  globalThis.fetch = async input => {
+    if (String(input).includes('/live_checkout_config?')) return json([{ sales_enabled: true, shipping_cents: 0, import_cents: 0, legal_version: 'mock' }]);
+    reserved = true; throw Error('Unexpected request');
+  };
+  const response = await handler(new Request('https://example.supabase.co/functions/v1/maxishop-live-checkout', {
+    method: 'POST', headers: { origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ accepted: true, customer: { email: 'client@example.org' }, items: [{ id: 'item', qty: 1 }] })
+  }));
+  assert.equal(response.status, 400);
+  assert.equal(reserved, false);
+});
+
+test('checkout stays closed if import fees would be charged twice', async () => {
+  let reserved = false;
+  const json = body => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+  globalThis.fetch = async input => {
+    if (String(input).includes('/live_checkout_config?')) return json([{ sales_enabled: true, shipping_cents: 0, import_cents: 500, legal_version: 'mock' }]);
+    reserved = true; throw Error('Unexpected request');
+  };
+  const response = await handler(new Request('https://example.supabase.co/functions/v1/maxishop-live-checkout', {
+    method: 'POST', headers: { origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ accepted: true, customs_acknowledged: true, customer: { email: 'client@example.org' }, items: [{ id: 'item', qty: 1 }] })
+  }));
+  assert.equal(response.status, 423);
+  assert.equal(reserved, false);
 });

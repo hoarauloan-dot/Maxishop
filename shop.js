@@ -14,17 +14,19 @@ function update(){if(loaded){const before=JSON.stringify(cart);const totals=new 
 function open(){if(!modal.open)modal.showModal();modal.scrollTop=0}
 function button(label,cls,fn){const b=make('button',cls,label);b.type='button';b.onclick=fn;return b}
 function sizeControl(p,value=''){const opts=sizes(p),sel=make('select');sel.setAttribute('aria-label','Taille ou pointure');fillSelect(sel,opts,'Choisir une taille');sel.value=value;return sel}
-function show(p){d.replaceChildren(photo(p),make('h2','',p.name),make('p','product-desc',p.description),make('p','cart-price',money(p.price)),make('p','muted','Prix indicatif avant ouverture. Disponibilité et conditions de livraison à confirmer.'));const controls=make('div','checkout-form');const opts=sizes(p);const sel=sizeControl(p);const sizeLabel=make('label','',p.category==='Chaussures'?'Pointure':'Taille');sizeLabel.append(sel);if(opts.length)controls.append(sizeLabel);const left=Math.max(0,Number(p.stock)-used(p.id));const q=make('select');q.setAttribute('aria-label','Quantité');fillSelect(q,Array.from({length:Math.min(left,100)},(_,i)=>String(i+1)),'');const label=make('label','','Quantité');label.append(q);controls.append(label);const msg=make('p','muted');msg.setAttribute('role','status');const b=button(left>0?'Ajouter à ma sélection':'Indisponible','primary',()=>{if(opts.length&&!sel.value){msg.textContent='Choisis une taille ou une pointure.';sel.focus();return}const qty=Number(q.value);if(!Number.isInteger(qty)||qty<1||qty>Number(p.stock)-used(p.id))return;const size=opts.length?sel.value:'';const line=cart.find(x=>x.id===p.id&&x.size===size);if(line)line.qty+=qty;else cart.push({id:p.id,size,qty});update();showCart()});b.disabled=!available(p)||left===0;controls.append(b,msg);d.append(controls);open()}
+function show(p){d.replaceChildren(photo(p),make('h2','',p.name),make('p','product-desc',p.description),make('p','cart-price',money(p.price)),make('p','muted','Prix payé sur le site, hors frais d’import éventuels à la réception. Livraison prévue sous 3 à 4 semaines après confirmation de la commande.'));const controls=make('div','checkout-form');const opts=sizes(p);const sel=sizeControl(p);const sizeLabel=make('label','',p.category==='Chaussures'?'Pointure':'Taille');sizeLabel.append(sel);if(opts.length)controls.append(sizeLabel);const left=Math.max(0,Number(p.stock)-used(p.id));const q=make('select');q.setAttribute('aria-label','Quantité');fillSelect(q,Array.from({length:Math.min(left,100)},(_,i)=>String(i+1)),'');const label=make('label','','Quantité');label.append(q);controls.append(label);const msg=make('p','muted');msg.setAttribute('role','status');const b=button(left>0?'Ajouter à ma sélection':'Indisponible','primary',()=>{if(opts.length&&!sel.value){msg.textContent='Choisis une taille ou une pointure.';sel.focus();return}const qty=Number(q.value);if(!Number.isInteger(qty)||qty<1||qty>Number(p.stock)-used(p.id))return;const size=opts.length?sel.value:'';const line=cart.find(x=>x.id===p.id&&x.size===size);if(line)line.qty+=qty;else cart.push({id:p.id,size,qty});update();showCart()});b.disabled=!available(p)||left===0;controls.append(b,msg);d.append(controls);open()}
 function total(){return cart.reduce((n,x)=>{const p=find(x.id);return n+(p?cents(p)*x.qty:0)},0)/100}
 function showCart(){d.replaceChildren(make('h2','','Mon panier'));if(!loaded){d.append(make('p','muted','Catalogue indisponible. Réessaie après actualisation.'));open();return}update();if(cartAdjusted){d.append(make('p','preview-note','Le panier a été ajusté aux informations actuelles du catalogue. Vérifie les articles et les tailles.'));cartAdjusted=false}if(!cart.length){d.append(make('p','','Ton panier est vide.'),button('Continuer mes achats','outline',()=>modal.close()));open();return}
 for(const x of cart){const p=find(x.id);const line=make('section','cart-line'),info=make('div','cart-info');const thumb=photo(p);info.append(make('strong','',p.name),make('span','muted',money(p.price)+' / article'));if(sizes(p).length){const sel=sizeControl(p,x.size);sel.onchange=()=>{x.size=sel.value;update();showCart()};info.append(sel)}const controls=make('div','cart-quantity');const minus=button('−','outline',()=>{if(x.qty>1)x.qty--;else cart=cart.filter(y=>y!==x);update();showCart()});minus.setAttribute('aria-label','Diminuer la quantité');const plus=button('+','outline',()=>{if(used(x.id)<Number(p.stock)){x.qty++;update();showCart()}});plus.disabled=used(x.id)>=Number(p.stock);plus.setAttribute('aria-label','Augmenter la quantité');controls.append(minus,make('span','',String(x.qty)),plus);info.append(controls,button('Retirer','text-button',()=>{cart=cart.filter(y=>y!==x);update();showCart()}));line.append(thumb,info,make('strong','cart-amount',money(cents(p)*x.qty/100)));d.append(line)}
-const ready=cart.every(x=>validSize(find(x.id),x.size));const sum=make('div','cart-summary');sum.append(make('div','line','Sous-total des articles : '+money(total())),make('p','muted','Les articles sont conservés dans ta sélection. Le prix total, les frais éventuels et le délai seront confirmés à l’ouverture.'));const next=button('Commander','primary',showCheckout);next.disabled=!ready;sum.append(next,button('Continuer mes achats','outline',()=>modal.close()));if(!ready)sum.append(make('p','muted','Sélectionne les tailles manquantes avant de continuer.'));d.append(sum);open()}
+const ready=cart.every(x=>validSize(find(x.id),x.size));const sum=make('div','cart-summary');sum.append(make('div','line','Articles à payer sur le site : '+money(total())),make('p','preview-note','Livraison incluse. Des droits, taxes d’importation et frais de dédouanement peuvent être demandés en plus par le transporteur à la réception ; leur montant n’est pas connu à l’avance.'));const next=button('Commander','primary',showCheckout);next.disabled=!ready;sum.append(next,button('Continuer mes achats','outline',()=>modal.close()));if(!ready)sum.append(make('p','muted','Sélectionne les tailles manquantes avant de continuer.'));d.append(sum);open()}
 // Préparation du parcours : les coordonnées restent en mémoire, jamais envoyées.
 let checkoutDraft={};
 function showCheckout(){
  update();
  if(!cart.length||!cart.every(x=>validSize(find(x.id),x.size))){showCart();return}
- d.replaceChildren(make('h2','','Commander'),make('p','preview-note','Ouverture prochaine : ce formulaire permet de découvrir le parcours. Aucune commande ni aucun paiement ne sera enregistré. Utilise des coordonnées fictives.'));
+ const intro=make('p','preview-note','Ouverture prochaine : ce formulaire permet de découvrir le parcours. Aucune commande ni aucun paiement ne sera enregistré. Utilise des coordonnées fictives.');
+ d.replaceChildren(make('h2','','Commander'),intro,make('p','muted','Livraison à La Réunion sous 3 à 4 semaines. Des frais d’importation peuvent être réclamés au client à la réception du colis.'));
+ fetch('https://ybfuprezzfdgobqxqxnu.supabase.co/functions/v1/maxishop-live-checkout',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(gate=>{if(gate?.open===true&&intro.isConnected)intro.textContent='Renseigne tes coordonnées de livraison. Vérifie le récapitulatif et les éventuels frais à la réception avant le paiement.'}).catch(()=>{});
  const f=make('form','checkout-form');
  f.autocomplete='off';
  function field(label,name,type,max,required=true){
@@ -41,12 +43,13 @@ function showCheckout(){
 }
 function showCheckoutSummary(){
  update();if(!cart.length||!cart.every(x=>validSize(find(x.id),x.size))){showCart();return}
- d.replaceChildren(make('h2','','Récapitulatif'),make('p','preview-note','Aperçu avant ouverture. Aucun achat ni paiement ne sera effectué.'));
+ const intro=make('p','preview-note','Aperçu avant ouverture. Aucun achat ni paiement ne sera effectué.');d.replaceChildren(make('h2','','Récapitulatif'),intro);
  const address=make('section','cart-summary');address.append(make('h3','','Livraison'),make('p','',checkoutDraft.firstname+' '+checkoutDraft.lastname),make('p','',checkoutDraft.address+(checkoutDraft.extra?' — '+checkoutDraft.extra:'')),make('p','',checkoutDraft.zip+' '+checkoutDraft.city+' — La Réunion'),make('p','muted',checkoutDraft.email+' · '+checkoutDraft.phone));d.append(address);
  for(const x of cart){const p=find(x.id),line=make('section','cart-line'),info=make('div','cart-info');info.append(make('strong','',p.name),make('span','muted',(x.size?'Taille / pointure : '+x.size+' · ':'')+'Quantité : '+x.qty));line.append(photo(p),info,make('strong','cart-amount',money(cents(p)*x.qty/100)));d.append(line)}
- const sum=make('div','cart-summary');sum.append(make('div','line','Sous-total indicatif : '+money(total())),make('p','muted','Livraison gratuite prévue ; frais éventuels et délai à confirmer avant ouverture.'),make('p','muted','Total définitif non disponible.'));
+ const sum=make('div','cart-summary'),onlineTotal=make('p','muted','Montant à payer sur le site : à confirmer avant ouverture.'),quoteInfo=make('p','muted','Livraison incluse. Délai annoncé : 3 à 4 semaines après confirmation de la commande.');sum.append(make('div','line','Articles : '+money(total())),onlineTotal,quoteInfo,make('p','preview-note','Des droits, taxes d’importation (dont l’octroi de mer) et frais de dédouanement peuvent être demandés en plus par le transporteur à la réception. Leur montant n’est pas connu à l’avance et sera payé directement au transporteur par le client.'));
  const l=make('label'),link=make('a','','Consulter le projet de CGV');link.href='conditions.html#cgv';link.target='_blank';link.rel='noopener noreferrer';l.append(link);sum.append(l);
  const consent=make('label'),check=make('input');check.type='checkbox';consent.hidden=true;consent.append(check,make('span','',' J’accepte les conditions de vente.'));sum.append(consent);
+ const customsConsent=make('label'),customsCheck=make('input');customsCheck.type='checkbox';customsConsent.hidden=true;customsConsent.append(customsCheck,make('span','',' J’ai compris que des frais d’importation supplémentaires, non connus à l’avance, peuvent m’être demandés par le transporteur à la réception.'));sum.append(customsConsent);
  const pay=button('Commander et payer','primary',()=>{});pay.disabled=true;
  const state=make('p','muted','Paiement indisponible : la boutique est en préparation.');state.setAttribute('role','status');
  sum.append(pay,state,button('Modifier mes coordonnées','outline',showCheckout),button('Retour au panier','outline',showCart));d.append(sum);open();
@@ -54,26 +57,27 @@ function showCheckoutSummary(){
  const items=cart.map(x=>({id:x.id,size:x.size,qty:x.qty}));
  (async()=>{try{
   const gate=await fetch(endpoint,{cache:'no-store'});if(!gate.ok||(await gate.json()).open!==true)return;
+  intro.textContent='Vérifie tes coordonnées et le montant payé sur le site. Des frais d’importation peuvent s’ajouter à la réception.';
   const response=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({operation:'quote',items})});
   if(!response.ok)throw Error('Le devis est momentanément indisponible.');quote=await response.json();
   const subtotal=Number(quote.subtotal_cents),shipping=Number(quote.shipping_cents),importCost=Number(quote.import_cost_cents),total=Number(quote.total_cents);
   if(![subtotal,shipping,importCost,total].every(Number.isSafeInteger)||subtotal+shipping+importCost!==total)throw Error('Devis invalide.');
   if(quote.items.length!==items.length)throw Error('Panier à vérifier.');
   [...d.querySelectorAll('.cart-line')].forEach((line,i)=>{const entry=quote.items[i];line.querySelector('.cart-amount').textContent=money(Number(entry.unit_cents)*Number(entry.qty)/100)});
-  sum.querySelector('.line').textContent='Articles : '+money(subtotal/100)+' · Livraison : '+money(shipping/100)+' · Frais d’import : '+money(importCost/100);
-  sum.querySelectorAll('p.muted')[0].textContent='Total définitif avant paiement : '+money(total/100);
-  sum.querySelectorAll('p.muted')[1].textContent='Les prix et disponibilités seront revérifiés avant le paiement.';
+  sum.querySelector('.line').textContent='Articles : '+money(subtotal/100)+' · Livraison : '+money(shipping/100)+' · Import facturé sur le site : '+money(importCost/100);
+  onlineTotal.textContent='Montant payé sur le site : '+money(total/100)+' (hors frais éventuels à la réception).';
+  quoteInfo.textContent='Livraison sous 3 à 4 semaines après confirmation. Les prix et disponibilités seront revérifiés avant paiement.';
   state.textContent='Vérifie le montant et accepte les CGV avant de continuer.';
   link.textContent='Consulter les conditions de vente';
-  consent.hidden=false;
-  check.onchange=()=>{pay.disabled=!check.checked};
-  pay.onclick=async()=>{if(!check.checked||!quote)return;pay.disabled=true;state.textContent='Préparation du paiement…';try{
-   const response=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({customer:checkoutDraft,items,accepted:true,expected_total_cents:total})});
+  consent.hidden=false;customsConsent.hidden=false;
+  const updatePay=()=>{pay.disabled=!(check.checked&&customsCheck.checked)};check.onchange=customsCheck.onchange=updatePay;
+  pay.onclick=async()=>{if(!check.checked||!customsCheck.checked||!quote)return;pay.disabled=true;state.textContent='Préparation du paiement…';try{
+   const response=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({customer:checkoutDraft,items,accepted:true,customs_acknowledged:true,expected_total_cents:total})});
    const result=await response.json();if(!response.ok){if(response.status===409)throw Error('Le prix ou le stock a changé. Vérifie ton panier et le nouveau devis.');throw Error('Paiement momentanément indisponible.')}
    if(!/^https:\/\/checkout\.stripe\.com\//.test(result.url)||!result.order||!result.token)throw Error('Redirection indisponible.');
    sessionStorage.setItem('maxishop-last-order',JSON.stringify({order:result.order,token:result.token}));
    location.assign(result.url);
-  }catch(error){state.textContent=error.message;pay.disabled=!check.checked}};
+  }catch(error){state.textContent=error.message;updatePay()}};
  }catch(error){state.textContent=error.message||'Paiement indisponible.'}})()
 }
 modal.addEventListener('close',()=>{checkoutDraft={};d.replaceChildren()});

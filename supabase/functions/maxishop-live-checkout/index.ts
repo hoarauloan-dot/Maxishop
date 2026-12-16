@@ -19,23 +19,23 @@ Deno.serve(async (request: Request) => {
   const gate = await fetch(new URL('/rest/v1/live_checkout_config?select=sales_enabled,shipping_cents,import_cents,legal_version&singleton=eq.true', base), { headers: { apikey: service, authorization: `Bearer ${service}` } });
   if (!gate.ok) return reply({ error: 'checkout_unavailable' }, 503);
   const [settings] = await gate.json();
-  if (request.method === 'GET') return reply({ open: Boolean(settings?.sales_enabled && settings.import_cents != null && settings.legal_version) });
-  if (!settings?.sales_enabled || settings.import_cents == null || !settings.legal_version) return reply({ error: 'sales_locked' }, 423);
+  if (request.method === 'GET') return reply({ open: Boolean(settings?.sales_enabled && settings.import_cents === 0 && settings.legal_version) });
+  if (!settings?.sales_enabled || settings.import_cents !== 0 || !settings.legal_version) return reply({ error: 'sales_locked' }, 423);
   if (Number(request.headers.get('content-length') ?? 0) > 16000) return reply({ error: 'request_too_large' }, 413);
-  let input: { operation?: string; customer?: Record<string, unknown>; items?: unknown; accepted?: boolean; expected_total_cents?: number };
+  let input: { operation?: string; customer?: Record<string, unknown>; items?: unknown; accepted?: boolean; customs_acknowledged?: boolean; expected_total_cents?: number };
   try { const raw = await request.text(); if (raw.length > 16000) return reply({ error: 'request_too_large' }, 413); input = JSON.parse(raw); } catch { return reply({ error: 'invalid_request' }, 400); }
   if (input?.operation === 'quote') {
     if (!Array.isArray(input.items) || input.items.length > 100) return reply({ error: 'invalid_request' }, 400);
     try { return reply(await rpc('build_customer_order_quote', { p_items: input.items, p_shipping_cents: settings.shipping_cents, p_import_cents: settings.import_cents }, base, service)); }
     catch { return reply({ error: 'quote_unavailable' }, 409); }
   }
-  if (input?.accepted !== true || !Array.isArray(input.items) || input.items.length > 100 || !input.customer || typeof input.customer !== 'object') return reply({ error: 'invalid_request' }, 400);
+  if (input?.accepted !== true || input.customs_acknowledged !== true || !Array.isArray(input.items) || input.items.length > 100 || !input.customer || typeof input.customer !== 'object') return reply({ error: 'invalid_request' }, 400);
   const order = crypto.randomUUID();
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   const digest = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))));
   let reserved = false, stripeAttempted = false, sessionId = '';
   try {
-    const quote = await rpc('begin_live_checkout', { p_order: order, p_customer: input.customer, p_items: input.items, p_token_hash: digest }, base, service);
+    const quote = await rpc('begin_live_checkout', { p_order: order, p_customer: { ...input.customer, customs_acknowledged: true }, p_items: input.items, p_token_hash: digest }, base, service);
     reserved = true;
     if (!Number.isSafeInteger(input.expected_total_cents) || input.expected_total_cents !== quote.total_cents) {
       await rpc('cancel_live_checkout', { p_order: order }, base, service);
