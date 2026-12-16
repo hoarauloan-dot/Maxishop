@@ -6,6 +6,10 @@ const config = () => ({ base: Deno.env.get('SUPABASE_URL'), service: Deno.env.ge
 async function rpc(name: string, args: Record<string, unknown>, base: string, service: string) {
   const response = await fetch(new URL('/rest/v1/rpc/' + name, base), { method: 'POST', headers: { apikey: service, authorization: `Bearer ${service}`, 'content-type': 'application/json' }, body: JSON.stringify(args) });
   if (!response.ok) throw Error(name + ' rejected');
+  if (name === 'attach_live_session' || name === 'cancel_live_checkout') {
+    await response.text();
+    return null;
+  }
   return response.json();
 }
 const hex = (bytes: Uint8Array) => [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
