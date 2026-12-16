@@ -1,7 +1,8 @@
 // Server-only Checkout preparation. The database refuses orders while sales are locked.
-const origin = 'https://maxishop974-preview.hoarauloan.workers.dev';
-const cors = { 'access-control-allow-origin': origin, 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type', 'cache-control': 'no-store', 'content-type': 'application/json' };
-const reply = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: cors });
+const canonical = 'https://boutique.maxishop974.workers.dev';
+const origins = new Set([canonical, 'https://maxishop974-preview.hoarauloan.workers.dev', 'https://maxishop974-preview.maxishop974.workers.dev', 'https://boutique.hoarauloan.workers.dev', 'https://maxishop.maxishop974.workers.dev']);
+const cors = { 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type', 'cache-control': 'no-store', 'content-type': 'application/json' };
+
 const config = () => ({ base: Deno.env.get('SUPABASE_URL'), service: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'), stripe: Deno.env.get('MAXISHOP_STRIPE_LIVE_KEY') });
 async function rpc(name: string, args: Record<string, unknown>, base: string, service: string) {
   const response = await fetch(new URL('/rest/v1/rpc/' + name, base), { method: 'POST', headers: { apikey: service, authorization: `Bearer ${service}`, 'content-type': 'application/json' }, body: JSON.stringify(args) });
@@ -14,8 +15,11 @@ async function rpc(name: string, args: Record<string, unknown>, base: string, se
 }
 const hex = (bytes: Uint8Array) => [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
 Deno.serve(async (request: Request) => {
-  if (request.headers.get('origin') !== origin) return reply({ error: 'origin_forbidden' }, 403);
-  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  const origin = request.headers.get('origin') ?? '';
+  const headers = { ...cors, 'access-control-allow-origin': origins.has(origin) ? origin : canonical, 'vary': 'Origin' };
+  const reply = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers });
+  if (!origins.has(origin)) return reply({ error: 'origin_forbidden' }, 403);
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
   if (!['GET','POST'].includes(request.method)) return reply({ error: 'method_not_allowed' }, 405);
   const { base, service, stripe } = config();
   if (!base || !service || !stripe || !/^(rk_live_|sk_live_)/.test(stripe)) return reply(request.method === 'GET' ? { open: false } : { error: 'checkout_unavailable' }, request.method === 'GET' ? 200 : 503);
