@@ -38,6 +38,45 @@ function orderDocument(o){
  add('p','Sous-total : '+eur(o.subtotal_cents));add('p','Transport : '+eur(o.shipping_cents));add('p','Import payé sur le site : '+eur(o.import_cost_cents));add('h3','Montant payé sur le site : '+eur(o.total_cents));if(c.customs_acknowledged) add('p','Le client a reconnu que des frais d’import peuvent être demandés séparément par le transporteur. Leur montant n’est pas suivi ici.');
  add('p','CGV : '+o.legal_version+' — '+date(o.accepted_at));const b=add('button','Imprimer / enregistrer en PDF');b.onclick=()=>{b.hidden=true;w.print();b.hidden=false};
 }
+function financialDocument(record,kind){
+ const invoice=kind==='invoice',w=window.open('','_blank');if(!w){status.textContent='Autorise les fenêtres contextuelles pour imprimer.';return}
+ w.opener=null;const doc=w.document;doc.title=(invoice?'Facture':'Avoir')+' '+record.number;
+ const root=doc.body;root.style.cssText='font:15px Arial,sans-serif;max-width:780px;margin:40px auto;padding:20px;color:#191919;line-height:1.5';
+ const add=(tag,v)=>{const n=doc.createElement(tag);n.textContent=String(v??'');root.append(n);return n};
+ const seller=record.seller||{},details=seller.details||{},customer=record.customer||{};
+ add('h1',invoice?'Facture FAC-'+String(record.number).padStart(6,'0'):'Avoir AV-'+String(record.number).padStart(6,'0'));
+ add('p','Émis le '+date(record.issued_at));
+ add('h2','Vendeur');add('p',details.legal_name);add('p',details.address);if(details.email)add('p',details.email);
+ if(seller.siren)add('p','SIREN : '+seller.siren);
+ if(seller.siret)add('p','SIRET : '+seller.siret);
+ else if(seller.registration_note)add('p',seller.registration_note+(details.registration?' — formalité INPI '+details.registration:''));
+ if(details.vat)add('p','Régime TVA : '+details.vat);
+ add('h2','Client');add('p',[customer.firstname,customer.lastname].filter(Boolean).join(' '));
+ add('p',[customer.address,customer.extra,customer.zip,customer.city].filter(Boolean).join(', '));
+ if(invoice){
+  add('p','Commande : '+record.order_id);add('h2','Articles');
+  for(const item of record.items||[])add('p',String(item.qty)+' × '+String(item.name||item.id)+(item.size?' — '+item.size:'')+' · '+eur(Number(item.unit_cents)*Number(item.qty)));
+  add('p','Sous-total : '+eur(record.subtotal_cents));add('p','Livraison : '+eur(record.shipping_cents));
+  add('p','Frais d’import facturés sur le site : '+eur(record.import_cost_cents));add('h2','Total payé : '+eur(record.total_cents));
+  add('p','Paiement Stripe : '+record.payment_reference);
+ }else{
+  add('p','Facture d’origine : FAC-'+String(record.invoice_number).padStart(6,'0'));
+  add('p','Motif : '+record.reason);add('h2','Montant de l’avoir : '+eur(record.amount_cents));
+  add('p','Remboursement Stripe : '+record.stripe_refund_id);
+ }
+ const b=add('button','Imprimer / enregistrer en PDF');b.onclick=()=>{b.hidden=true;w.print();b.hidden=false};
+}
+async function showFinancialDocuments(o,container){
+ container.replaceChildren(make('p','muted','Chargement des documents…'));
+ try{
+  const {data:invoice,error}=await db.from('live_invoices').select('*').eq('order_id',o.id).maybeSingle();if(error)throw error;
+  if(!invoice){container.replaceChildren(make('p','muted','Aucune facture émise pour cette commande.'));return}
+  const {data:credits,error:creditError}=await db.from('live_credit_notes').select('*').eq('invoice_order_id',o.id).order('number');if(creditError)throw creditError;
+  invoice.invoice_number=invoice.number;
+  container.replaceChildren(control('Facture FAC-'+String(invoice.number).padStart(6,'0')+' · PDF','outline',()=>financialDocument(invoice,'invoice')));
+  for(const credit of credits)container.append(control('Avoir AV-'+String(credit.number).padStart(6,'0')+' · PDF','outline',()=>financialDocument({...credit,invoice_number:invoice.number},'credit')));
+ }catch{container.replaceChildren(make('p','muted','Documents indisponibles. Actualise la page.'))}
+}
 function prepareMessage(o,kind){
  const c=o.customer||{},name=String(c.firstname||'').trim(),greeting='Bonjour'+(name?' '+name:'')+',',reference='Commande '+ref(o.id);
  let subject='',body='';
@@ -66,7 +105,8 @@ function render(){
  const form=make('form','adminform'),label=make('label','','État de traitement'),sel=make('select');options(sel,fulfillment,o.fulfillment_status);label.append(sel);form.append(label);const tracking=field(form,'Référence de suivi','text',o.tracking),note=field(form,'Note interne','textarea',o.note,1000),msg=make('p','muted'),save=make('button','primary','Enregistrer le suivi');save.type='submit';save.disabled=!paidStates.has(o.payment_status);sel.disabled=tracking.disabled=note.disabled=save.disabled;msg.setAttribute('role','status');form.append(save,msg);
  form.onsubmit=async e=>{e.preventDefault();if(!paidStates.has(o.payment_status)||save.disabled)return;save.disabled=true;try{const {data,error}=await db.from('customer_orders').update({fulfillment_status:sel.value,tracking:tracking.value.trim(),note:note.value.trim()}).eq('id',o.id).select('id,fulfillment_status,tracking,note').single();if(error)throw error;Object.assign(o,data);render();status.textContent='Suivi enregistré. Aucun effet sur le paiement.'}catch{msg.textContent='Enregistrement non confirmé.'}finally{save.disabled=!paidStates.has(o.payment_status)}};
  d.append(form);
- const docs=make('details');docs.append(make('summary','','Documents et messages'),control('Imprimer la fiche de commande','outline',()=>orderDocument(o)));
+ const docs=make('details'),financial=make('div','adminform');docs.append(make('summary','','Documents et messages'),control('Imprimer la fiche de commande','outline',()=>orderDocument(o)));
+ if(paidStates.has(o.payment_status)){docs.append(control('Afficher les factures et avoirs','outline',()=>showFinancialDocuments(o,financial)),financial)}
  const messages=make('div','adminform');if(o.payment_status==='paid'){messages.append(control('Préparer la confirmation de paiement','outline',()=>{const p=prepareMessage(o,'confirmation');if(p)preview.replaceChildren(p)}));if(o.fulfillment_status==='expediee'&&o.tracking)messages.append(control('Préparer le message d’expédition','outline',()=>{const p=prepareMessage(o,'shipping');if(p)preview.replaceChildren(p)}))}else messages.append(make('p','muted','Aucun message de confirmation de paiement pour cette commande.'));
  const preview=make('div');messages.append(preview);docs.append(messages);d.append(docs);card.append(d);list.append(card)}
  paginate($('#livePager'),page,pages,p=>{page=p;render()});
