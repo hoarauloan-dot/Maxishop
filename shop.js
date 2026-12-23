@@ -24,7 +24,7 @@ let checkoutDraft={};
 function showCheckout(){
  update();
  if(!cart.length||!cart.every(x=>validSize(find(x.id),x.size))){showCart();return}
- const intro=make('p','preview-note','Ouverture prochaine : ce formulaire permet de découvrir le parcours. Aucune commande ni aucun paiement ne sera enregistré. Utilise des coordonnées fictives.');
+ const intro=make('p','preview-note','Parcours de démonstration : ce formulaire permet de découvrir le parcours. Aucune commande ni aucun paiement ne sera enregistré. Utilise des coordonnées fictives.');
  d.replaceChildren(make('h2','','Commander'),intro,make('p','muted','Livraison à La Réunion sous 3 à 4 semaines. Des frais d’importation peuvent être réclamés au client à la réception du colis.'));
  fetch('https://ybfuprezzfdgobqxqxnu.supabase.co/functions/v1/maxishop-live-checkout',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(gate=>{if(gate?.open===true&&intro.isConnected)intro.textContent='Renseigne tes coordonnées de livraison. Vérifie le récapitulatif et les éventuels frais à la réception avant le paiement.'}).catch(()=>{});
  const f=make('form','checkout-form');
